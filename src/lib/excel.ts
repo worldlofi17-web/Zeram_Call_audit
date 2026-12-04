@@ -135,11 +135,13 @@ export async function parseSpreadsheet(file: File): Promise<{ headers: string[];
       const value =
         raw === null || raw === undefined
           ? ""
-          : typeof raw === "object" && "text" in raw
-            ? String((raw as { text: string }).text ?? "")
-            : raw instanceof Date
-              ? raw.toISOString()
-              : String(raw);
+          : typeof raw === "object" && "hyperlink" in raw
+            ? raw.hyperlink
+            : typeof raw === "object" && "text" in raw
+              ? String(raw.text ?? "")
+              : raw instanceof Date
+                ? raw.toISOString()
+                : cell.text;
       if (value.trim()) hasValue = true;
       values[header] = value.trim();
     });

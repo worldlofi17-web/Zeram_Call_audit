@@ -152,7 +152,7 @@ export function UploadWizard({
 
   const handleFile = (f: File | null | undefined) => {
     if (!f) return;
-    if (!/\.(xlsx|csv|xls)$/i.test(f.name)) {
+    if (!/\.(xlsx|csv)$/i.test(f.name)) {
       toast.error("Unsupported file", "Upload an .xlsx or .csv file.");
       return;
     }
@@ -349,7 +349,7 @@ export function UploadWizard({
             <input
               ref={inputRef}
               type="file"
-              accept=".xlsx,.csv,.xls"
+              accept=".xlsx,.csv"
               className="hidden"
               onChange={(e) => handleFile(e.target.files?.[0])}
             />

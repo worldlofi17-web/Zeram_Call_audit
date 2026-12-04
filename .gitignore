@@ -26,7 +26,7 @@ coverage/
 # databases & uploads
 *.sqlite
 *.db
-uploads/
+/uploads/
 tmp/
 
 # OS / editor
