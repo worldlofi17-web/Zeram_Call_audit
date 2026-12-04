@@ -10,8 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const user = await requireUser();
-  const paused = (await db.select().from(systemSettings).where(eq(systemSettings.key, "queue.paused")).limit(1))[0];
+  const [user, [paused]] = await Promise.all([
+    requireUser(),
+    db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, "queue.paused")).limit(1),
+  ]);
   return (
     <AppShell user={{ id: user.id, name: user.name, email: user.email, role: user.role, clientName: user.clientName, menuAccess: user.menuAccess }} queuePaused={Boolean(paused?.value && (paused.value as { paused?: boolean }).paused)}>
       {children}

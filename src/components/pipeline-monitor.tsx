@@ -53,6 +53,7 @@ export function PipelineMonitor() {
 
     const poll = async () => {
       try {
+        if (document.hidden) return;
         const next = await api<ProgressResponse>("/api/pipeline/progress");
         if (stopped) return;
         if (previousActive.current === 0 && next.activeJobs.total > 0) setDismissed(false);
@@ -94,7 +95,7 @@ export function PipelineMonitor() {
       } catch {
         // Keep the panel quiet when the worker/session is unavailable.
       } finally {
-        if (!stopped) timer = setTimeout(poll, 5000);
+        if (!stopped) timer = setTimeout(poll, previousActive.current > 0 ? 5000 : 15000);
       }
     };
 

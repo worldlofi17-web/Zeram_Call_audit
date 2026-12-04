@@ -125,39 +125,35 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
   const clientId = scopeClientId(user, filters);
   const where = callWhere(clientId, filters);
 
-  const totalsRow = (
-    await db
-      .select({
-        totalCalls: sql<number>`CAST(COUNT(${calls.id}) AS integer)`,
-        transcribed: sql<number>`CAST(COUNT(${calls.sttCallId}) AS integer)`,
-        audited: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
-        notAuditable: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'NOT_AUDITABLE' THEN 1 ELSE 0 END) AS integer)`,
-        pending: sql<number>`CAST(SUM(CASE WHEN ${calls.status} IN ('UPLOADED','VALIDATING','QUEUED','TRANSCRIBING','TRANSCRIPTION_COMPLETED','AUDIT_QUEUED','AUDITING') THEN 1 ELSE 0 END) AS integer)`,
-        failed: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'FAILED' THEN 1 ELSE 0 END) AS integer)`,
-        avgScore: sql<number>`CAST(COALESCE(AVG(${calls.score}), 0) AS double precision)`,
-        scoredCalls: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
-        passed: sql<number>`CAST(SUM(CASE WHEN ${calls.score} >= COALESCE(${calls.passingScore}, 80) THEN 1 ELSE 0 END) AS integer)`,
-        criticalViolations: sql<number>`CAST(COALESCE(SUM(${calls.criticalViolations}), 0) AS integer)`,
-        needsReview: sql<number>`CAST(SUM(CASE WHEN ${calls.needsReview} THEN 1 ELSE 0 END) AS integer)`,
-        audioSeconds: sql<number>`CAST(COALESCE(SUM(${calls.durationSeconds}), 0) AS integer)`,
-        avgProcessingMs: sql<number>`CAST(COALESCE(AVG(CASE WHEN ${calls.latestAuditId} IS NOT NULL THEN ${calls.processingMs} END), 0) AS double precision)`,
-      })
-      .from(calls)
-      .innerJoin(clients, eq(calls.clientId, clients.id))
-      .where(where)
-  )[0];
+  const totalsRowQuery = db
+    .select({
+      totalCalls: sql<number>`CAST(COUNT(${calls.id}) AS integer)`,
+      transcribed: sql<number>`CAST(COUNT(${calls.sttCallId}) AS integer)`,
+      audited: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
+      notAuditable: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'NOT_AUDITABLE' THEN 1 ELSE 0 END) AS integer)`,
+      pending: sql<number>`CAST(SUM(CASE WHEN ${calls.status} IN ('UPLOADED','VALIDATING','QUEUED','TRANSCRIBING','TRANSCRIPTION_COMPLETED','AUDIT_QUEUED','AUDITING') THEN 1 ELSE 0 END) AS integer)`,
+      failed: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'FAILED' THEN 1 ELSE 0 END) AS integer)`,
+      avgScore: sql<number>`CAST(COALESCE(AVG(${calls.score}), 0) AS double precision)`,
+      scoredCalls: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
+      passed: sql<number>`CAST(SUM(CASE WHEN ${calls.score} >= COALESCE(${calls.passingScore}, 80) THEN 1 ELSE 0 END) AS integer)`,
+      criticalViolations: sql<number>`CAST(COALESCE(SUM(${calls.criticalViolations}), 0) AS integer)`,
+      needsReview: sql<number>`CAST(SUM(CASE WHEN ${calls.needsReview} THEN 1 ELSE 0 END) AS integer)`,
+      audioSeconds: sql<number>`CAST(COALESCE(SUM(${calls.durationSeconds}), 0) AS integer)`,
+      avgProcessingMs: sql<number>`CAST(COALESCE(AVG(CASE WHEN ${calls.latestAuditId} IS NOT NULL THEN ${calls.processingMs} END), 0) AS double precision)`,
+    })
+    .from(calls)
+    .innerJoin(clients, eq(calls.clientId, clients.id))
+    .where(where);
 
-  const clientTotals = (
-    await db
-      .select({
-        total: sql<number>`CAST(COUNT(*) AS integer)`,
-        active: sql<number>`CAST(SUM(CASE WHEN ${clients.status} = 'ACTIVE' THEN 1 ELSE 0 END) AS integer)`,
-      })
-      .from(clients)
-      .where(and(isNull(clients.deletedAt), clientId ? eq(clients.id, clientId) : undefined))
-  )[0];
+  const clientTotalsQuery = db
+    .select({
+      total: sql<number>`CAST(COUNT(*) AS integer)`,
+      active: sql<number>`CAST(SUM(CASE WHEN ${clients.status} = 'ACTIVE' THEN 1 ELSE 0 END) AS integer)`,
+    })
+    .from(clients)
+    .where(and(isNull(clients.deletedAt), clientId ? eq(clients.id, clientId) : undefined));
 
-  const daily = await db
+  const dailyQuery = db
     .select({
       day: sql<string>`to_char(${calls.callDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
       calls: sql<number>`CAST(COUNT(*) AS integer)`,
@@ -172,20 +168,8 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .groupBy(sql`1`)
     .orderBy(sql`1`);
 
-  const passFail = [
-    { name: "Passed", value: totalsRow?.passed ?? 0 },
-    {
-      name: "Failed",
-      value: Math.max(0, (totalsRow?.scoredCalls ?? 0) - (totalsRow?.passed ?? 0)),
-    },
-    { name: "Not auditable", value: totalsRow?.notAuditable ?? 0 },
-    {
-      name: "Unscored",
-      value: Math.max(0, (totalsRow?.totalCalls ?? 0) - (totalsRow?.scoredCalls ?? 0) - (totalsRow?.notAuditable ?? 0)),
-    },
-  ];
 
-  const byClient = await db
+  const byClientQuery = db
     .select({
       name: clients.name,
       calls: sql<number>`CAST(COUNT(${calls.id}) AS integer)`,
@@ -198,7 +182,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .groupBy(clients.name)
     .orderBy(sql`coalesce(avg(${calls.score}), 0) desc`);
 
-  const byCampaign = await db
+  const byCampaignQuery = db
     .select({
       name: campaigns.name,
       calls: sql<number>`CAST(COUNT(${calls.id}) AS integer)`,
@@ -211,7 +195,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .groupBy(campaigns.name)
     .orderBy(sql`coalesce(avg(${calls.score}), 0) desc`);
 
-  const byAgent = await db
+  const byAgentQuery = db
     .select({
       name: sql<string>`COALESCE(${calls.agentName}, 'Unknown')`,
       calls: sql<number>`CAST(COUNT(*) AS integer)`,
@@ -226,7 +210,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(sql`coalesce(avg(${calls.score}), 0) desc`)
     .limit(10);
 
-  const topFailedParameters = await db
+  const topFailedParametersQuery = db
     .select({
       name: auditParameterResults.parameterName,
       failures: sql<number>`CAST(SUM(CASE WHEN ${auditParameterResults.status} = 'FAIL' THEN 1 ELSE 0 END) AS integer)`,
@@ -240,7 +224,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(sql`SUM(CASE WHEN ${auditParameterResults.status} = 'FAIL' THEN 1 ELSE 0 END) desc`)
     .limit(8);
 
-  const violationTrend = await db
+  const violationTrendQuery = db
     .select({
       day: sql<string>`to_char(${violations.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
       critical: sql<number>`CAST(SUM(CASE WHEN ${violations.severity} = 'CRITICAL' THEN 1 ELSE 0 END) AS integer)`,
@@ -254,22 +238,19 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .groupBy(sql`1`)
     .orderBy(sql`1`);
 
-  const speech = (
-    await db
-      .select({
-        avgSpeech: sql<number>`CAST(COALESCE(AVG(${transcriptions.speechPercentage}), 0) AS double precision)`,
-        totalSpeech: sql<number>`CAST(COALESCE(SUM(${transcriptions.durationSeconds} * COALESCE(${transcriptions.speechPercentage}, 0) / 100), 0) AS double precision)`,
-        totalAudio: sql<number>`CAST(COALESCE(SUM(${transcriptions.durationSeconds}), 0) AS double precision)`,
-      })
-      .from(transcriptions)
-      .innerJoin(calls, eq(transcriptions.callId, calls.id))
-      .innerJoin(clients, eq(calls.clientId, clients.id))
-      .where(where)
-  )[0];
-  const speechShare = speech?.avgSpeech || 0;
+  const speechQuery = db
+    .select({
+      avgSpeech: sql<number>`CAST(COALESCE(AVG(${transcriptions.speechPercentage}), 0) AS double precision)`,
+      totalSpeech: sql<number>`CAST(COALESCE(SUM(${transcriptions.durationSeconds} * COALESCE(${transcriptions.speechPercentage}, 0) / 100), 0) AS double precision)`,
+      totalAudio: sql<number>`CAST(COALESCE(SUM(${transcriptions.durationSeconds}), 0) AS double precision)`,
+    })
+    .from(transcriptions)
+    .innerJoin(calls, eq(transcriptions.callId, calls.id))
+    .innerJoin(clients, eq(calls.clientId, clients.id))
+    .where(where);
 
   const completedAuditWhere = and(where, sql`${audits.status} <> 'NOT_AUDITABLE'`);
-  const outcomes = await db
+  const outcomesQuery = db
     .select({
       name: sql<string>`COALESCE(${audits.callOutcome}, 'unknown')`,
       value: sql<number>`CAST(COUNT(*) AS integer)`,
@@ -282,7 +263,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(sql`count(*) desc`)
     .limit(6);
 
-  const sentiments = await db
+  const sentimentsQuery = db
     .select({
       name: sql<string>`COALESCE(${audits.customerSentiment}, 'unknown')`,
       value: sql<number>`CAST(COUNT(*) AS integer)`,
@@ -295,7 +276,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(sql`count(*) desc`)
     .limit(6);
 
-  const statuses = await db
+  const statusesQuery = db
     .select({ name: calls.status, value: sql<number>`CAST(COUNT(*) AS integer)` })
     .from(calls)
     .innerJoin(clients, eq(calls.clientId, clients.id))
@@ -303,7 +284,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .groupBy(calls.status)
     .orderBy(sql`count(*) desc`);
 
-  const recentCalls = await db
+  const recentCallsQuery = db
     .select({
       id: calls.id,
       ref: calls.ref,
@@ -325,7 +306,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(desc(calls.callDate))
     .limit(8);
 
-  const recentAlerts = await db
+  const recentAlertsQuery = db
     .select({
       id: alerts.id,
       subject: alerts.subject,
@@ -344,31 +325,65 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .orderBy(desc(alerts.createdAt))
     .limit(6);
 
-  const filterOptions = {
-    clients: await db
+  const filterQueries = {
+    clients: db
       .select({ id: clients.id, name: clients.name, status: clients.status })
       .from(clients)
       .where(and(isNull(clients.deletedAt), clientId ? eq(clients.id, clientId) : undefined))
       .orderBy(clients.name),
-    campaigns: await db
+    campaigns: db
       .select({ id: campaigns.id, name: campaigns.name, clientId: campaigns.clientId })
       .from(campaigns)
       .where(and(eq(campaigns.status, "ACTIVE"), clientId ? eq(campaigns.clientId, clientId) : undefined))
       .orderBy(campaigns.name),
-    agents: await db
+    agents: db
       .selectDistinct({ id: calls.agentId, name: calls.agentName })
       .from(calls)
       .where(and(clientId ? eq(calls.clientId, clientId) : undefined, or(isNull(calls.agentId), sql`${calls.agentId} is not null`)))
       .limit(200),
-    supervisors: await db
+    supervisors: db
       .selectDistinct({ name: calls.supervisor })
       .from(calls)
       .where(and(clientId ? eq(calls.clientId, clientId) : undefined, sql`${calls.supervisor} is not null`)),
-    teams: await db
+    teams: db
       .selectDistinct({ name: calls.team })
       .from(calls)
       .where(and(clientId ? eq(calls.clientId, clientId) : undefined, sql`${calls.team} is not null`)),
   };
+
+  // These reads depend only on the authorized scope and can share one pool.
+  const [
+    [totalsRow], [clientTotals], daily, byClient, byCampaign, byAgent,
+    topFailedParameters, violationTrend, [speech], outcomes, sentiments,
+    statuses, recentCalls, recentAlerts, clientOptions, campaignOptions,
+    agentOptions, supervisorOptions, teamOptions,
+  ] = await Promise.all([
+    totalsRowQuery, clientTotalsQuery, dailyQuery, byClientQuery, byCampaignQuery, byAgentQuery,
+    topFailedParametersQuery, violationTrendQuery, speechQuery, outcomesQuery, sentimentsQuery,
+    statusesQuery, recentCallsQuery, recentAlertsQuery, filterQueries.clients, filterQueries.campaigns,
+    filterQueries.agents, filterQueries.supervisors, filterQueries.teams,
+  ]);
+  const filterOptions = {
+    clients: clientOptions,
+    campaigns: campaignOptions,
+    agents: agentOptions,
+    supervisors: supervisorOptions,
+    teams: teamOptions,
+  };
+  const speechShare = speech?.avgSpeech || 0;
+
+  const passFail = [
+    { name: "Passed", value: totalsRow?.passed ?? 0 },
+    {
+      name: "Failed",
+      value: Math.max(0, (totalsRow?.scoredCalls ?? 0) - (totalsRow?.passed ?? 0)),
+    },
+    { name: "Not auditable", value: totalsRow?.notAuditable ?? 0 },
+    {
+      name: "Unscored",
+      value: Math.max(0, (totalsRow?.totalCalls ?? 0) - (totalsRow?.scoredCalls ?? 0) - (totalsRow?.notAuditable ?? 0)),
+    },
+  ];
 
   return {
     filters,
