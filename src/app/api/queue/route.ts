@@ -1,0 +1,116 @@
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { calls, campaigns, clients, processingJobs } from "@/db/schema";
+import { requireApiUser, tenantScope } from "@/lib/auth";
+import { handleApiError, jsonError, jsonOk } from "@/lib/http";
+import { cancelJobs, queueStats, retryFailedJobs, retryJobs, runWorker, setQueuePaused } from "@/lib/pipeline";
+
+export const maxDuration = 120;
+
+export async function GET(request: Request) {
+  try {
+    const user = await requireApiUser();
+    const url = new URL(request.url);
+    const requestedClient = url.searchParams.get("clientId");
+    const scope = tenantScope(user, requestedClient);
+    const status = url.searchParams.get("status");
+    const stage = url.searchParams.get("stage");
+
+    const jobs = await db
+      .select({
+        id: processingJobs.id,
+        stage: processingJobs.stage,
+        status: processingJobs.status,
+        attempts: processingJobs.attempts,
+        maxAttempts: processingJobs.maxAttempts,
+        priority: processingJobs.priority,
+        lastError: processingJobs.lastError,
+        durationMs: processingJobs.durationMs,
+        availableAt: processingJobs.availableAt,
+        startedAt: processingJobs.startedAt,
+        completedAt: processingJobs.completedAt,
+        updatedAt: processingJobs.updatedAt,
+        lockedBy: processingJobs.lockedBy,
+        callId: processingJobs.callId,
+        callRef: calls.ref,
+        callStatus: calls.status,
+        clientName: clients.name,
+        campaignName: campaigns.name,
+        agentName: calls.agentName,
+      })
+      .from(processingJobs)
+      .leftJoin(calls, eq(processingJobs.callId, calls.id))
+      .leftJoin(clients, eq(processingJobs.clientId, clients.id))
+      .leftJoin(campaigns, eq(calls.campaignId, campaigns.id))
+      .where(
+        and(
+          scope ? eq(processingJobs.clientId, scope) : undefined,
+          status && status !== "ALL" ? eq(processingJobs.status, status as never) : undefined,
+          stage && stage !== "ALL" ? eq(processingJobs.stage, stage as never) : undefined,
+        ),
+      )
+      .orderBy(desc(processingJobs.createdAt))
+      .limit(150);
+
+    const stats = await queueStats(scope);
+    return jsonOk({ stats, jobs });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const user = await requireApiUser(["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"]);
+    const body = (await request.json()) as { action: string; ids?: string[]; limit?: number; clientId?: string | null };
+    const scope = tenantScope(user, body.clientId ?? null);
+
+    switch (body.action) {
+      case "tick": {
+        const result = await runWorker(Math.min(20, body.limit || 4), `ui-${user.id.slice(0, 8)}`, scope);
+        return jsonOk(result);
+      }
+      case "retry": {
+        const ids = body.ids || [];
+        const count = await retryJobs(ids, scope);
+        return jsonOk({ retried: count });
+      }
+      case "retry-failed": {
+        const count = await retryFailedJobs(scope);
+        return jsonOk({ retried: count });
+      }
+      case "cancel": {
+        const count = await cancelJobs(body.ids || [], scope);
+        return jsonOk({ cancelled: count });
+      }
+      case "pause":
+      case "resume": {
+        if (user.role !== "SUPER_ADMIN") return jsonError("Only a super admin can pause or resume the shared worker", 403);
+        const settings = await setQueuePaused(body.action === "pause", user.id);
+        return jsonOk(settings);
+      }
+      case "retry-all-failed-notifications": {
+        if (user.role !== "SUPER_ADMIN") return jsonError("Not permitted", 403);
+        const count = await retryFailedJobs(scope);
+        return jsonOk({ retried: count });
+      }
+      default:
+        return jsonError("Unknown queue action", 400);
+    }
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    await requireApiUser(["SUPER_ADMIN"]);
+    const url = new URL(request.url);
+    const ids = (url.searchParams.get("ids") || "").split(",").filter(Boolean);
+    if (!ids.length) return jsonError("No job ids provided", 400);
+    await db.delete(processingJobs).where(inArray(processingJobs.id, ids));
+    return jsonOk({ deleted: ids.length });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

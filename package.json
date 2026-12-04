@@ -1,0 +1,47 @@
+{
+  "name": "ai-bpo-auditing-platform",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:audit-eligibility": "tsx scripts/regression-audit-eligibility.ts",
+    "db:push": "drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:cleanup-demo": "node scripts/cleanup-demo.mjs",
+    "db:cleanup-data": "node scripts/cleanup-data.mjs",
+    "db:requeue": "node scripts/cleanup-data.mjs --requeue",
+    "db:migrate:supabase": "node scripts/migrate-supabase.mjs"
+  },
+  "dependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "dotenv": "17.3.1",
+    "drizzle-orm": "0.45.2",
+    "exceljs": "^4.4.0",
+    "jose": "^6.2.19",
+    "lucide-react": "^1.85.0",
+    "mysql2": "^3.11.5",
+    "next": "16.4.6",
+    "nodemailer": "^10.6.2",
+    "pdf-lib": "^1.17.1",
+    "postgres": "^4.2.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "recharts": "^3.11.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.1.17",
+    "@types/node": "22.19.15",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "drizzle-kit": "0.31.10",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.4.6",
+    "postcss": "8.5.23",
+    "tailwindcss": "4.1.17",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1796160380396,
+      "tag": "0000_nosy_longshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1796306475563,
+      "tag": "0001_organic_luckman",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1796329999000,
+      "tag": "0002_billing_menu_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796379162685,
+      "tag": "0003_yielding_microbe",
+      "breakpoints": true
+    }
+  ]
+}
