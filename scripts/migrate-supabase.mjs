@@ -7,6 +7,7 @@ const url = process.env.MIGRATION_DATABASE_URL;
 if (!url) throw new Error("Set MIGRATION_DATABASE_URL to the Supabase Session pooler URI.");
 
 const migration = await readFile(new URL("../supabase/migrations/0000_initial.sql", import.meta.url), "utf8");
+const spreadsheetMigration = await readFile(new URL("../supabase/migrations/0001_allow_repeated_spreadsheet_calls.sql", import.meta.url), "utf8");
 const tables = [...migration.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((match) => match[1]);
 const dependencies = [...migration.matchAll(/^ALTER TABLE "(\w+)" ADD CONSTRAINT .* REFERENCES "public"\."(\w+)"/gm)];
 const pending = new Set(tables);
@@ -47,6 +48,7 @@ try {
   await target.begin(async (tx) => {
     await tx`set local time zone 'UTC'`;
     await tx.unsafe(migration).simple();
+    await tx.unsafe(spreadsheetMigration).simple();
     if (!source) return;
 
     const columns = await tx`

@@ -18,6 +18,13 @@ export function handleApiError(error: unknown) {
   return jsonError(message, 500);
 }
 
+export function processingMessage(message: string | null, isSuperAdmin = false): string | null {
+  if (!message || isSuperAdmin) return message;
+  return /\bgemini|\bgroq|whisper|\bstt(?:\b|_)|generativelanguage|external-stt/i.test(message)
+    ? "The call could not be processed. Check the recording or retry from the queue."
+    : message;
+}
+
 export function parseList(value: string | null | undefined): string[] {
   if (!value) return [];
   return value

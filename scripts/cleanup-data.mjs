@@ -130,7 +130,7 @@ console.log(
     "Done.",
     `  duplicate calls removed: ${duplicateIds.length}`,
     `  calls reset for real processing: ${reprocess.length}`,
-    `  re-queued for real STT: ${requeue ? "yes" : "no (run with --requeue once STT_API_KEY is set)"}`,
+    `  re-queued for real STT: ${requeue ? "yes" : "no (run with --requeue once GROQ_API_KEY is set)"}`,
   ].join("\n"),
 );
 

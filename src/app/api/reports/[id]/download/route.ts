@@ -19,7 +19,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (report.clientId) assertClientAccess(user, report.clientId);
     const filters = report.filters as ReportFilters;
     const scoped = user.role === "SUPER_ADMIN" ? report.clientId ?? filters.clientId ?? null : user.clientId;
-    const dataset = await buildReport(report.type as ReportType, filters, scoped);
+    const dataset = await buildReport(report.type as ReportType, filters, scoped, user.role === "SUPER_ADMIN");
 
     if (report.format === "CSV") {
       return new Response(toCsv(dataset), {

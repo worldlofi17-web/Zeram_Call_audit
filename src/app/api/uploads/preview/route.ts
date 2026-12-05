@@ -1,11 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { handleApiError, jsonOk } from "@/lib/http";
 import { readUpload, inspectUpload } from "@/lib/uploads";
 
 export async function POST(request: Request) {
   try {
     const upload = await readUpload(request);
-    const { summary, preview, invalidRows } = await inspectUpload(upload);
+    const { summary, preview, invalidRows, eligibleCalls } = inspectUpload(upload);
     return jsonOk({
+      requestId: randomUUID(),
       fileName: upload.file.name,
       fileSize: upload.file.size,
       headers: upload.headers,
@@ -14,6 +16,7 @@ export async function POST(request: Request) {
       summary,
       preview,
       invalidRows,
+      eligibleCalls,
     });
   } catch (error) {
     return handleApiError(error);

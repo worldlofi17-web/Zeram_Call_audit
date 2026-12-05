@@ -20,7 +20,7 @@ export default async function IntegrationsPage() {
     <div className="animate-fade">
       <PageHeader
         title="API integration"
-        description="Submit calls programmatically, manage hashed API keys, configure signed webhooks and verify external STT, Gemini and SMTP connectivity."
+        description="Submit calls programmatically, manage hashed API keys, and configure signed webhooks."
       />
       <IntegrationPanel clients={clientRows} role={user.role} />
     </div>

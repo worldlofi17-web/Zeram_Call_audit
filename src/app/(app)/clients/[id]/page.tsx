@@ -295,7 +295,7 @@ export default async function ClientDetailPage({
         />
       ) : null}
 
-      {tab === "users" ? <UserManager users={clientUsers} clients={clientOption} role={user.role} /> : null}
+      {tab === "users" ? <UserManager users={clientUsers} clients={clientOption} role={user.role} currentUserId={user.id} /> : null}
 
       {tab === "alerts" ? (
         <div className="space-y-4">

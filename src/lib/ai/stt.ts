@@ -137,26 +137,6 @@ function normalizeGroqResponse(raw: GroqVerboseResponse): SttResponse {
   };
 }
 
-function getSttConfig() {
-  const provider = runtimeConfig.stt.provider;
-  if (provider === "groq") {
-    return {
-      provider,
-      configured: Boolean(runtimeConfig.stt.groqApiKey),
-      url: "https://api.groq.com/openai/v1/audio/transcriptions",
-      apiKey: runtimeConfig.stt.groqApiKey,
-      model: runtimeConfig.stt.groqModel || "whisper-large-v3-turbo",
-    };
-  }
-  return {
-    provider,
-    configured: Boolean(runtimeConfig.stt.apiKey),
-    url: runtimeConfig.stt.url,
-    apiKey: runtimeConfig.stt.apiKey,
-    model: "external-stt",
-  };
-}
-
 /**
  * Calls the configured STT provider. API keys never leave the server.
  * Returns the raw/normalized response so the caller can persist it verbatim.
@@ -166,51 +146,37 @@ export async function requestTranscription(
   language?: string | null,
   meta?: SimulatedCallMeta,
 ): Promise<{ raw: SttResponse; simulated: boolean; provider: string; model: string }> {
-  const cfg = getSttConfig();
-  if (!cfg.configured) {
+  const cfg = runtimeConfig.stt;
+  if (!cfg.groqApiKey) {
     if (!runtimeConfig.allowSimulation) {
-      const missing = cfg.provider === "groq" ? "GROQ_API_KEY" : "STT_API_KEY";
       throw new SttError(
-        `${missing} is not configured. Set it in the backend .env to transcribe real audio. Fake transcripts are disabled by default.`,
+        `GROQ_API_KEY is not configured. Set it in the backend .env to transcribe real audio. Fake transcripts are disabled by default.`,
         true,
       );
     }
     return { raw: simulateTranscription({ ...meta, language }), simulated: true, provider: "auditpulse-simulator", model: "simulated-stt-v1" };
   }
 
-  const safeLanguage = language && language !== "auto" && language !== "string" && language.trim().length > 0 ? language.trim() : null;
+  const languageCode = language?.trim().toLowerCase().split(/[-_]/)[0];
+  const safeLanguage = languageCode && /^[a-z]{2}$/.test(languageCode) ? languageCode : null;
+  const timeout = process.env.VERCEL === "1" ? Math.min(cfg.timeoutSeconds, 90) : cfg.timeoutSeconds;
   let lastError: SttError | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      let response: Response;
-      if (cfg.provider === "groq") {
-        const form = new FormData();
-        form.append("model", cfg.model);
-        form.append("url", recordingUrl);
-        form.append("response_format", "verbose_json");
-        form.append("timestamp_granularities[]", "segment");
-        form.append("timestamp_granularities[]", "word");
-        form.append("temperature", "0");
-        if (safeLanguage) form.append("language", safeLanguage);
-        response = await fetch(cfg.url, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${cfg.apiKey}` },
-          body: form,
-          signal: AbortSignal.timeout(runtimeConfig.stt.timeoutSeconds * 1000),
-        });
-      } else {
-        const body: Record<string, string> = { recording_url: recordingUrl };
-        if (safeLanguage) body.language = safeLanguage;
-        response = await fetch(cfg.url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": cfg.apiKey,
-          },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(runtimeConfig.stt.timeoutSeconds * 1000),
-        });
-      }
+      const form = new FormData();
+      form.append("model", cfg.groqModel);
+      form.append("url", recordingUrl);
+      form.append("response_format", "verbose_json");
+      form.append("timestamp_granularities[]", "segment");
+      form.append("timestamp_granularities[]", "word");
+      form.append("temperature", "0");
+      if (safeLanguage) form.append("language", safeLanguage);
+      const response = await fetch(cfg.url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${cfg.groqApiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(timeout * 1000),
+      });
 
       if (response.status === 429 || response.status >= 500) {
         lastError = new SttError(`STT transient error HTTP ${response.status}`, false, response.status);
@@ -229,18 +195,12 @@ export async function requestTranscription(
         );
       }
 
-      const payload = (await response.json()) as Record<string, unknown>;
-      const raw = cfg.provider === "groq"
-        ? normalizeGroqResponse(payload as GroqVerboseResponse)
-        : (payload as SttResponse);
-
-      if (raw.status && raw.status !== "completed") {
-        throw new SttError(`STT returned status "${raw.status}"`, true, 200);
+      const payload = (await response.json()) as GroqVerboseResponse;
+      if (typeof payload.text !== "string") {
+        throw new SttError("Groq response did not contain transcript text", true, 200);
       }
-      if (typeof raw.transcript !== "string") {
-        throw new SttError("STT response did not contain a transcript field", true, 200);
-      }
-      return { raw, simulated: false, provider: cfg.provider === "groq" ? "groq" : "external-stt", model: cfg.model };
+      const raw = normalizeGroqResponse(payload);
+      return { raw, simulated: false, provider: cfg.provider, model: cfg.groqModel };
     } catch (error) {
       if (error instanceof SttError) {
         lastError = error;
@@ -259,35 +219,26 @@ export async function requestTranscription(
 
 export async function sttHealthCheck(): Promise<{ mode: "LIVE" | "SIMULATION" | "DISABLED"; reachable: boolean; detail: string; latencyMs: number }> {
   const started = Date.now();
-  const cfg = getSttConfig();
-  if (!cfg.configured) {
+  const cfg = runtimeConfig.stt;
+  if (!cfg.groqApiKey) {
     return {
       mode: runtimeConfig.allowSimulation ? "SIMULATION" : "DISABLED",
       reachable: false,
       detail: runtimeConfig.allowSimulation
-        ? `No ${cfg.provider === "groq" ? "GROQ_API_KEY" : "STT_API_KEY"} configured. Transcription runs through the labelled local simulator.`
-        : `No ${cfg.provider === "groq" ? "GROQ_API_KEY" : "STT_API_KEY"} configured. Real transcription is disabled; set the key in .env.`,
+        ? `No GROQ_API_KEY configured. Transcription runs through the labelled local simulator.`
+        : `No GROQ_API_KEY configured. Real transcription is disabled; set the key in .env.`,
       latencyMs: Date.now() - started,
     };
   }
   try {
-    if (cfg.provider === "groq") {
-      const res = await fetch("https://api.groq.com/openai/v1/models", {
-        headers: { Authorization: `Bearer ${cfg.apiKey}` },
-        signal: AbortSignal.timeout(10000),
-      });
-      return {
-        mode: "LIVE",
-        reachable: res.ok,
-        detail: res.ok ? `Groq API reachable. Model: ${cfg.model}.` : `Groq responded with HTTP ${res.status}.`,
-        latencyMs: Date.now() - started,
-      };
-    }
-    const res = await fetch(cfg.url, { method: "OPTIONS", signal: AbortSignal.timeout(10000) });
+    const res = await fetch("https://api.groq.com/openai/v1/models", {
+      headers: { Authorization: `Bearer ${cfg.groqApiKey}` },
+      signal: AbortSignal.timeout(10000),
+    });
     return {
       mode: "LIVE",
-      reachable: res.status < 500,
-      detail: `Endpoint responded with HTTP ${res.status}.`,
+      reachable: res.ok,
+      detail: res.ok ? `Groq API reachable. Model: ${cfg.groqModel}.` : `Groq responded with HTTP ${res.status}.`,
       latencyMs: Date.now() - started,
     };
   } catch (error) {

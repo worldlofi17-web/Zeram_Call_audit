@@ -1,3 +1,4 @@
+import { CallDeleteButton } from "@/components/call-delete-button";
 import Link from "next/link";
 import { and, desc, eq, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
@@ -79,6 +80,7 @@ export default async function TranscriptionsPage({ searchParams }: { searchParam
   ]);
 
   const stats = summary[0];
+  const canDelete = ["SUPER_ADMIN", "CLIENT_ADMIN"].includes(user.role);
   const [clientOpts, campaignOpts, agentOpts, supervisorOpts, teamOpts] = options;
 
   return (
@@ -110,10 +112,10 @@ export default async function TranscriptionsPage({ searchParams }: { searchParam
         ))}
       </div>
       <div className="overflow-hidden rounded-xl border border-line bg-surface">
-        <TableShell head={["Call", "Client / campaign", "Language", "Words", "Duration", "Speech", "Quality", "Transcript preview"]}>
+        <TableShell head={["Call", "Client / campaign", "Language", "Words", "Duration", "Speech", "Quality", "Transcript preview", ...(canDelete ? ["Actions"] : [])]}>
           {rows.length === 0 ? (
             <tr>
-              <Td colSpan={8} className="py-10 text-center text-muted">No transcriptions match these filters.</Td>
+              <Td colSpan={canDelete ? 9 : 8} className="py-10 text-center text-muted">No transcriptions match these filters.</Td>
             </tr>
           ) : (
             rows.map((t) => (
@@ -138,6 +140,7 @@ export default async function TranscriptionsPage({ searchParams }: { searchParam
                 <Td className="max-w-[280px]">
                   <span className="line-clamp-2 text-[10.5px] text-muted">{t.transcript}…</span>
                 </Td>
+                {canDelete ? <Td><CallDeleteButton id={t.callId} reference={t.ref} /></Td> : null}
               </tr>
             ))
           )}

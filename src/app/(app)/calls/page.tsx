@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { and, desc, eq, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import { calls, campaigns, clients, transcriptions } from "@/db/schema";
 import { requireMenu } from "@/lib/auth";
@@ -144,7 +145,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                     {c.simulated ? <Badge tone="neutral">simulated</Badge> : null}
                     {c.language ? <Badge tone="neutral">{c.language}</Badge> : null}
                   </div>
-                  {c.failureReason ? <span className="mt-0.5 block max-w-[220px] truncate text-[9.5px] text-danger" title={c.failureReason}>{c.failureReason}</span> : null}
+                  {c.failureReason ? <span className="mt-0.5 block max-w-[220px] truncate text-[9.5px] text-danger" title={processingMessage(c.failureReason, user.role === "SUPER_ADMIN") ?? undefined}>{processingMessage(c.failureReason, user.role === "SUPER_ADMIN")}</span> : null}
                 </Td>
                 {canDelete ? (
                   <Td>

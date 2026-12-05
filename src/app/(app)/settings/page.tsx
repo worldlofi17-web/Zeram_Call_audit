@@ -16,11 +16,11 @@ export default async function SettingsPage() {
       />
       <SystemSettingsPanel role={user.role} />
       <AuditEligibilitySettings role={user.role} />
-      <div className="mt-4 rounded-xl border border-line bg-surface p-4">
+      {user.role === "SUPER_ADMIN" ? <div className="mt-4 rounded-xl border border-line bg-surface p-4">
         <h2 className="text-sm font-semibold text-ink">Environment configuration</h2>
         <p className="mt-1 text-[11px] text-muted">
           Secrets are read exclusively from backend environment variables and are never returned by configuration APIs. Set{" "}
-          <code className="font-mono">STT_API_KEY</code>, <code className="font-mono">GEMINI_API_KEY</code>, <code className="font-mono">GEMINI_MODEL</code>,{" "}
+          <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">GEMINI_API_KEY</code>, <code className="font-mono">GEMINI_MODEL</code>,{" "}
           <code className="font-mono">SMTP_*</code>, <code className="font-mono">JWT_SECRET</code> and <code className="font-mono">DATABASE_URL</code> on the server.
           Without STT/Gemini keys the platform runs in clearly-labelled simulation mode so the entire workflow can be exercised locally.
         </p>
@@ -39,7 +39,7 @@ export default async function SettingsPage() {
             </div>
           ))}
         </div>
-      </div>
+      </div> : null}
     </div>
   );
 }

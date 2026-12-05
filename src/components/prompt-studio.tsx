@@ -1,5 +1,6 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bot, CheckCircle2, Copy, FlaskConical, History, Pencil, Plus, Sparkles, Zap } from "lucide-react";
@@ -43,6 +44,7 @@ export function PromptStudio({
   const toast = useToast();
   const canEdit = ["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role);
   const [clientFilter, setClientFilter] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [editor, setEditor] = useState<{ open: boolean; prompt?: PromptRow }>({ open: false });
   const [form, setForm] = useState({
     clientId: clients[0]?.id || "",
@@ -64,7 +66,7 @@ export function PromptStudio({
   const [testing, setTesting] = useState(false);
   const [calls, setCalls] = useState<CallOption[]>([]);
 
-  const filtered = prompts.filter((p) => !clientFilter || p.clientId === clientFilter);
+  const filtered = prompts.filter((p) => (showArchived || p.status !== "ARCHIVED") && (!clientFilter || p.clientId === clientFilter));
 
   useEffect(() => {
     if (!test.open) return;
@@ -203,7 +205,7 @@ export function PromptStudio({
       };
       setTestRun(run);
       setTestRuns((prev) => [run, ...prev].slice(0, 5));
-      toast.success("Prompt test completed", result.simulated ? "Simulation provider used (no Gemini key configured)." : "Live Gemini response validated.");
+      toast.success("Prompt test completed", result.simulated ? "Simulated audit results generated." : "Live audit response validated.");
     } catch (err) {
       toast.error("Test failed", (err as Error).message);
     } finally {
@@ -222,7 +224,7 @@ export function PromptStudio({
     <div className="space-y-4">
       <Card>
         <CardHeader
-          title="Client-specific Gemini prompts"
+          title="Client-specific audit prompts"
           subtitle="Versioned prompt templates with safe variable substitution. Backend safety rules always apply."
           action={
             <>
@@ -234,6 +236,7 @@ export function PromptStudio({
                   </option>
                 ))}
               </Select>
+              <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived</label>
               {canEdit ? (
                 <Button size="sm" onClick={openCreate}>
                   <Plus className="h-3.5 w-3.5" /> New prompt
@@ -243,7 +246,7 @@ export function PromptStudio({
           }
         />
         {filtered.length === 0 ? (
-          <EmptyState title="No prompts yet" description="Create a prompt template to define how Gemini audits calls for a client." icon={<Bot className="h-5 w-5" />} />
+          <EmptyState title="No prompts yet" description="Create a prompt template to define how calls are audited for a client." icon={<Bot className="h-5 w-5" />} />
         ) : (
           <TableShell head={["Prompt", "Client / campaign", "Version", "Status", "Updated", "Actions"]}>
             {filtered.map((p) => (
@@ -279,6 +282,7 @@ export function PromptStudio({
                         <Button variant="ghost" size="icon" onClick={() => duplicate(p)} aria-label="Duplicate prompt">
                           <Copy className="h-3.5 w-3.5" />
                         </Button>
+                        {p.status !== "ARCHIVED" ? <DeleteRecordButton href={`/api/crud/prompts/${p.id}`} label="Delete prompt" name={p.name} success="Prompt archived" description={p.active ? "This prompt will stop being used. Activate another prompt to keep audits running. Existing audits and prompt versions are retained." : "This prompt will be archived. Its versions and existing audits are retained."} /> : null}
                       </>
                     ) : null}
                     <Button variant="ghost" size="icon" onClick={() => loadVersions(p)} aria-label="Version history">
@@ -431,12 +435,12 @@ export function PromptStudio({
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <Badge tone="brand">Score {testRun.score ?? "n/a"}</Badge>
-                <Badge tone={testRun.simulated ? "warn" : "success"}>{testRun.simulated ? "Simulation provider" : "Live Gemini"}</Badge>
+                <Badge tone={testRun.simulated ? "warn" : "success"}>{testRun.simulated ? "Simulation provider" : "Live audit"}</Badge>
                 <Badge tone="neutral">{testRun.latencyMs} ms</Badge>
                 {testRun.warnings.length ? <Badge tone="warn">{testRun.warnings.length} validation warnings</Badge> : null}
               </div>
               <details className="rounded-lg border border-line">
-                <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-ink">Compiled prompt sent to Gemini</summary>
+                <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-ink">Compiled audit prompt</summary>
                 <CodeBlock code={testRun.compiled} className="max-h-52 rounded-none border-0 whitespace-pre-wrap" />
               </details>
               <CodeBlock code={JSON.stringify(testRun.output, null, 2)} className="max-h-80" />
@@ -450,7 +454,7 @@ export function PromptStudio({
                   <tr key={i}>
                     <Td>v{r.version}</Td>
                     <Td className="font-mono">{r.score ?? "—"}</Td>
-                    <Td>{r.simulated ? "Simulation" : "Gemini"}</Td>
+                    <Td>{r.simulated ? "Simulation" : "Live audit"}</Td>
                     <Td>{r.latencyMs} ms</Td>
                     <Td className="text-[11px]">{formatDate(r.at)}</Td>
                   </tr>

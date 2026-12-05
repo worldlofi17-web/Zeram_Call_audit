@@ -24,7 +24,7 @@ export default async function PromptsPage() {
     <div className="animate-fade">
       <PageHeader
         title="Prompt Studio"
-        description="Versioned, client-specific Gemini audit prompts with safe variable substitution, preview, testing and version comparison. Backend safety rules are immutable."
+        description="Versioned, client-specific AI audit prompts with safe variable substitution, preview, testing and version comparison. Backend safety rules are immutable."
       />
       <PromptStudio
         prompts={promptRows.map((p) => ({ ...p, updatedAt: p.updatedAt.toISOString() }))}

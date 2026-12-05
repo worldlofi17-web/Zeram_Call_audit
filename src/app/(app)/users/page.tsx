@@ -26,7 +26,7 @@ export default async function UsersPage() {
         title="Manage User Logins"
         description="Create client credentials with contact details and grant only the menu rights each login needs. Tenant isolation is enforced server-side on every request."
       />
-      <UserManager users={rows} clients={clientRows} role={user.role} />
+      <UserManager users={rows} clients={clientRows} role={user.role} currentUserId={user.id} />
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         {[
           { role: "Super Admin", text: "Full platform access, tenant creation, integrations, prompts and system settings." },

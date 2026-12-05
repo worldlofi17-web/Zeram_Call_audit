@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     const format = body.format || "XLSX";
     const scoped = user.role === "SUPER_ADMIN" ? null : user.clientId;
     const filters = parseFilters(body, scoped);
-    const dataset = await buildReport(body.type, filters, scoped);
+    const dataset = await buildReport(body.type, filters, scoped, user.role === "SUPER_ADMIN");
     const stamp = new Date().toISOString().slice(0, 10);
     const fileName = `${dataset.clientName.replace(/\W+/g, "-").toLowerCase()}-${body.type.toLowerCase().replace(/_/g, "-")}-${stamp}.${format.toLowerCase()}`;
     const reportId = randomUUID();

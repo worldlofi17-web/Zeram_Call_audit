@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { asc, desc, eq } from "drizzle-orm";
+import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import {
   auditParameterResults,
@@ -85,7 +86,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
           disposition: call.disposition,
           needsReview: call.needsReview,
           criticalViolations: call.criticalViolations,
-          failureReason: call.failureReason,
+          failureReason: processingMessage(call.failureReason, user.role === "SUPER_ADMIN"),
           retryCount: call.retryCount,
         }}
         transcription={
@@ -98,8 +99,8 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
                 audioMetrics: (transcription.audioMetrics || {}) as Record<string, number | undefined>,
                 language: transcription.language,
                 isSimulated: transcription.isSimulated,
-                model: transcription.model,
-                sttCallId: transcription.sttCallId,
+                model: user.role === "SUPER_ADMIN" ? transcription.model : null,
+                sttCallId: user.role === "SUPER_ADMIN" ? transcription.sttCallId : null,
                 createdAt: transcription.createdAt.toISOString(),
               }
             : null
@@ -117,7 +118,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
                 coverage: audit.coverage,
                 band: audit.band,
                 status: audit.status,
-                model: audit.model,
+                model: user.role === "SUPER_ADMIN" ? audit.model : null,
                 promptVersion: audit.promptVersion,
                 isSimulated: audit.isSimulated,
                 strengths: audit.strengths,
@@ -125,7 +126,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
                 coaching: audit.coaching,
                 complianceRisks: audit.complianceRisks,
                 warnings: audit.warnings,
-                tokenUsage: audit.tokenUsage,
+                tokenUsage: user.role === "SUPER_ADMIN" ? audit.tokenUsage : null,
                 createdAt: audit.createdAt.toISOString(),
               }
             : null

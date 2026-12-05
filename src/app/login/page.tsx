@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const FEATURES = [
   { icon: FileSpreadsheet, title: "Excel ingestion", text: "Column mapping, duplicate detection and persistent jobs." },
   { icon: AudioLines, title: "STT + quality gate", text: "Hallucination and VAD contradiction detection before AI." },
-  { icon: Bot, title: "Evidence-bound AI audits", text: "Gemini findings validated against the transcript." },
+  { icon: Bot, title: "Evidence-bound AI audits", text: "Audit findings validated against the transcript." },
   { icon: Workflow, title: "Deterministic scoring", text: "Weighted parameters, critical rules, versioned snapshots." },
   { icon: ShieldCheck, title: "Tenant isolation", text: "Every query and export is scoped to the client tenant." },
 ];
@@ -38,7 +38,7 @@ export default async function LoginPage() {
               Every score explainable.
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-slate-400">
-              Multi-tenant call quality auditing for BPOs: Excel intake, external speech-to-text, Gemini auditing, deterministic QA scoring, critical alerts and board-ready reports.
+              Multi-tenant call quality auditing for BPOs: Excel intake, external speech-to-text, AI auditing, deterministic QA scoring, critical alerts and board-ready reports.
             </p>
           </div>
           <ul className="space-y-3">

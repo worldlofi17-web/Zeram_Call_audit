@@ -1,7 +1,7 @@
 ﻿# AuditPulse AI â€” BPO Call Quality Auditing Platform
 
 Production-oriented, multi-tenant AI call quality auditing for BPOs. Upload call
-metadata, transcribe recordings with an external STT worker, audit transcripts
+metadata, transcribe recordings with Groq Whisper, audit transcripts
 with Gemini, compute deterministic QA scores, raise evidence-aware alerts and
 export client-ready Excel/CSV/PDF reports.
 
@@ -10,7 +10,7 @@ This repository is a **working full-stack application**, not a prototype:
 - Next.js 16 (App Router) + React 19 + TypeScript UI
 - Supabase PostgreSQL + Drizzle ORM (28 tables, FKs, tenant-scoped unique indexes)
 - Persistent, lease-based job queue with a standalone worker script
-- Real external STT + Gemini + SMTP integrations (HTTPX-equivalent `fetch`)
+- Groq Whisper + Gemini + SMTP integrations (HTTPX-equivalent `fetch`)
 - Clearly-labelled simulation providers when credentials are absent
 - 15+ screens: dashboard, clients, campaigns, uploads, calls, transcriptions,
   audits, parameters, prompt studio, alerts, reports, queue, integrations, users,
@@ -54,7 +54,6 @@ Production build:
 ```bash
 npm run build
 npm run start
-node scripts/worker.mjs     # separate terminal, or call /api/internal/worker from cron
 node scripts/smoke-test.mjs # end-to-end checks against a running instance
 ```
 
@@ -65,9 +64,9 @@ node scripts/smoke-test.mjs # end-to-end checks against a running instance
 
 1. In the Supabase dashboard, open **Connect ? Session pooler**. Put that URI with the database password in local `.env` as `MIGRATION_DATABASE_URL`.
 2. For an empty project, run `npm run db:migrate:supabase`. To move existing MySQL rows, retain the local `MYSQL_*` source settings, pause writes to MySQL and run `npm run db:migrate:supabase -- --with-data` on the empty target. The script applies the schema and verifies every copied table's row count before committing. It uses a consistent, read-only MySQL snapshot.
-3. For a schema-only setup through the dashboard, run [0000_initial.sql](supabase/migrations/0000_initial.sql) in the Supabase SQL Editor instead of the command in step 2. The app uses its existing server-side authentication, and the migration enables RLS and revokes public API access on every app table.
+3. For a schema-only setup through the dashboard, run [0000_initial.sql](supabase/migrations/0000_initial.sql) followed by [0001_allow_repeated_spreadsheet_calls.sql](supabase/migrations/0001_allow_repeated_spreadsheet_calls.sql) in the Supabase SQL Editor. For an existing database initialized with 0000, apply 0001 before deploying the updated app. The app uses its existing server-side authentication, and the migration enables RLS and revokes public API access on every app table.
 4. In Vercel, set `DATABASE_URL` to the Supabase **Transaction pooler** URI. Set the existing app secrets, `APP_URL` to the deployed HTTPS address, and configure the STT, Gemini and SMTP settings. Use a strong `BOOTSTRAP_ADMIN_PASSWORD` only for a fresh database. Imported user accounts retain their existing password hashes.
-5. Run `node scripts/worker.mjs` on an always-on host with the deployed `APP_URL` and matching `WORKER_TOKEN`. The worker calls the Vercel endpoint to process queued jobs without an open dashboard.
+5. Vercel Queues starts processing after an upload or retry. Set a random production `CRON_SECRET` to enable the daily recovery scan for older jobs or missed wake-ups. Vercel authenticates queue publishing automatically.
 
 ## 2. What is implemented
 
@@ -78,9 +77,8 @@ node scripts/smoke-test.mjs # end-to-end checks against a running instance
 - Synonym-based column auto-mapping (`Recording Link`, `Audio URL`, `Call
   Recording`, â€¦ â†’ `recording_url`), manual override, sample template download.
 - Required/optional validation, SSRF-safe URL validation, date/time and duration
-  normalisation, in-file + database duplicate detection (client-scoped on
-  `external_call_id` and `recording_url`), idempotency key per file, failed-row
-  CSV export, upload history and persistent jobs per imported call.
+  normalisation, failed-row CSV export, upload history and persistent jobs per imported call.
+  Spreadsheet imports accept repeated recordings and external IDs, including re-uploads.
 
 ### Pipeline (persistent queue)
 `fetch â†’ transcribe â†’ audit`, plus notification/webhook events.
@@ -88,7 +86,7 @@ node scripts/smoke-test.mjs # end-to-end checks against a running instance
 - Jobs are claimed with `FOR UPDATE SKIP LOCKED`, a lease (`lease_until`),
   attempt counter and exponential-ish backoff. Stale leases are recovered after a
   worker restart. Pause/resume, retry one/all failed, cancel, live progress.
-- STT: Groq Whisper (`POST https://api.groq.com/openai/v1/audio/transcriptions`, `Authorization: Bearer`) by default; legacy external STT supported via `STT_PROVIDER=external`. Optional `language` (never sends
+- STT: Groq Whisper (`POST https://api.groq.com/openai/v1/audio/transcriptions`, `Authorization: Bearer`) using `whisper-large-v3`. Optional `language` (never sends
   `"string"`/`"auto"`), configurable timeout/concurrency, retries for
   429/5xx/network, no endless retries for 400/401/422. The complete raw JSON is
   stored, plus searchable columns; the external `call_id` is kept separately.
@@ -182,20 +180,18 @@ See `.env.example`. Important variables:
 | `MYSQL_SSL` | Enable TLS (`true` for managed MySQL) |
 | `JWT_SECRET` | Session signing secret (required in production) |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_PASSWORD` | First super admin created on boot |
-| `STT_PROVIDER`, `GROQ_API_KEY`, `GROQ_TRANSCRIPTION_MODEL`, `STT_TIMEOUT_SECONDS`, `STT_MAX_CONCURRENCY` | Speech-to-text (Groq Whisper default) |
-| `STT_API_URL`, `STT_API_KEY` | Legacy external STT worker (`STT_PROVIDER=external`) |
+| `GROQ_API_KEY`, `STT_TIMEOUT_SECONDS`, `STT_MAX_CONCURRENCY` | Groq Whisper speech-to-text |
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MAX_CONCURRENCY` | Gemini auditing (default `gemini-3.5-flash-lite`, configurable) |
 | `SMTP_*` | Email delivery |
 | `WORKER_TOKEN`, `WORKER_POLL_INTERVAL_SECONDS`, `MAX_JOB_RETRIES` | Queue worker |
 | `MAX_UPLOAD_SIZE_MB`, `PII_REDACTION` | Guardrails |
 
-Without valid `GROQ_API_KEY`/`STT_API_KEY` or `GEMINI_API_KEY` the app does **not** fabricate
+Without valid `GROQ_API_KEY` or `GEMINI_API_KEY` the app does **not** fabricate
 results by default: calls fail with a clear "key not configured" reason so the
 real audio is never audited against a fake transcript. For local demos you can
 opt in to the labelled simulator with `ALLOW_SIMULATION=true`; simulated rows are
 flagged `isSimulated` and surfaced with a banner in the UI. An empty or
-obvious-placeholder Gemini key is treated as missing; the STT key is used
-whenever it is non-empty. No simulated result is ever presented as a live
+obvious-placeholder key is treated as missing. No simulated result is ever presented as a live
 provider result.
 
 > **Shell env wins over `.env`.** Next.js does not override existing env vars. If you previously exported a placeholder, remove it (`Remove-Item Env:\GROQ_API_KEY` / `Remove-Item Env:\GEMINI_API_KEY` in PowerShell) or open a new terminal before running the app.
@@ -204,12 +200,9 @@ provider result.
 
 ## 4. Queue worker
 
-Two supported ways to process jobs, both safe to run concurrently:
+The local Next.js server starts a queue worker automatically. On Vercel, uploads and retries publish a wake-up to Vercel Queues. The consumer advances the same Postgres queue and schedules the next wake-up when a retry or expired lease becomes eligible.
 
-1. `node scripts/worker.mjs` (sets `x-worker-token`) or any cron calling
-   `POST /api/internal/worker` with the same header.
-2. The â€œRun workerâ€ / auto-run controls in **Processing Queue** (uses the same
-   transactional claim).
+For troubleshooting, use **Processing Queue** or run `node scripts/worker.mjs` with the configured `WORKER_TOKEN`.
 
 Jobs survive restarts; leases expire and are reclaimed; no duplicate alerts.
 
@@ -221,7 +214,6 @@ Jobs survive restarts; leases expire and are reclaimed; no duplicate alerts.
 npm install
 npm run db:migrate:supabase # once, after setting MIGRATION_DATABASE_URL
 npm run dev                # first terminal
-node scripts/worker.mjs    # second terminal
 ```
 
 ## 6. Tests

@@ -1,9 +1,10 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, Play, Upload, X } from "lucide-react";
-import { Badge, Button, Card, CardHeader, EmptyState, LinkButton, ProgressBar, Select, StatusBadge, useToast } from "@/components/ui";
+import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Link2, Loader2, Play, Search, Upload, X } from "lucide-react";
+import { Badge, Button, Card, CardHeader, EmptyState, LinkButton, Modal, Select, StatusBadge, useToast } from "@/components/ui";
 import { api, TableShell, Td } from "@/components/forms";
 import { formatDate, formatNumber } from "@/components/ui";
 
@@ -11,19 +12,20 @@ type PreviewRow = {
   rowNumber: number;
   valid: boolean;
   errors: string[];
-  duplicates: string[];
   recordingUrl?: string;
   data: Record<string, string>;
 };
 
 type PreviewResponse = {
+  requestId: string;
   fileName: string;
   fileSize: number;
   headers: string[];
   mapping: Record<string, string>;
   targets: { key: string; label: string; required: boolean; description?: string }[];
   preview: PreviewRow[];
-  summary: { total: number; valid: number; invalid: number; duplicates: number };
+  summary: { total: number; valid: number; invalid: number; recordingUrls: number };
+  eligibleCalls: { rowNumber: number; recordingUrl: string; externalCallId: string | null }[];
   invalidRows: PreviewRow[];
 };
 
@@ -34,7 +36,6 @@ type HistoryRow = {
   campaignName: string | null;
   totalRows: number;
   importedRows: number;
-  duplicateRows: number;
   invalidRows: number;
   status: string;
   createdAt: string | Date;
@@ -61,14 +62,17 @@ export function UploadWizard({
   const [newClientName, setNewClientName] = useState("");
   const [newCampaignName, setNewCampaignName] = useState("");
   const [creating, setCreating] = useState<"" | "client" | "campaign">("");
-  const [auditLimit, setAuditLimit] = useState("10");
+  const [auditLimit, setAuditLimit] = useState("");
+  const [identifier, setIdentifier] = useState("");
+  const [selectedRow, setSelectedRow] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ imported: number; summary: PreviewResponse["summary"] } | null>(null);
+  const [result, setResult] = useState<{ imported: number } | null>(null);
 
   const clientCampaigns = campaigns.filter((c) => c.clientId === clientId);
   const canManageClients = role === "SUPER_ADMIN";
@@ -151,12 +155,15 @@ export function UploadWizard({
   };
 
   const handleFile = (f: File | null | undefined) => {
-    if (!f) return;
+    if (!f || loading || importing) return;
     if (!/\.(xlsx|csv)$/i.test(f.name)) {
       toast.error("Unsupported file", "Upload an .xlsx or .csv file.");
       return;
     }
     setFile(f);
+    setAuditLimit("");
+    setIdentifier("");
+    setSelectedRow("");
     setResult(null);
     void runPreview(f);
   };
@@ -166,11 +173,12 @@ export function UploadWizard({
     if (header) next[target] = header;
     else delete next[target];
     setMapping(next);
+    setSelectedRow("");
     if (file) await runPreview(file, next);
   };
 
   const commit = async () => {
-    if (!file || !preview) return;
+    if (!file || !preview || !selectedCount || importing) return;
     setImporting(true);
     try {
       const form = new FormData();
@@ -178,13 +186,19 @@ export function UploadWizard({
       form.append("clientId", clientId);
       form.append("campaignId", campaignId);
       form.append("mapping", JSON.stringify(mapping));
-      form.append("auditLimit", auditLimit || "0");
-      const data = await api<{ imported: number; summary: PreviewResponse["summary"]; duplicateFile?: boolean; message?: string }>("/api/uploads/commit", {
+      form.append("auditLimit", String(selectedCount));
+      if (lookup && specificCall) {
+        form.append("callIdentifier", lookup);
+        form.append("selectedRow", String(specificCall.rowNumber));
+      }
+      form.append("requestId", preview.requestId);
+      const data = await api<{ imported: number }>("/api/uploads/commit", {
         method: "POST",
         body: form,
       });
-      setResult({ imported: data.imported, summary: data.summary });
-      toast.success(data.duplicateFile ? "File already imported" : `${data.imported} calls queued`, data.message || "Persistent processing jobs created. The worker processes them independently.");
+      setResult(data);
+      setConfirming(false);
+      toast.success(`${data.imported} calls queued`);
       router.refresh();
     } catch (err) {
       toast.error("Import failed", (err as Error).message);
@@ -200,7 +214,7 @@ export function UploadWizard({
     const csv = [
       header.join(","),
       ...rows.map((r) =>
-        [r.rowNumber, [...r.errors, ...r.duplicates].join("; "), r.recordingUrl || "", ...(preview?.headers || []).map((h) => r.data[h] || "")]
+        [r.rowNumber, r.errors.join("; "), r.recordingUrl || "", ...(preview?.headers || []).map((h) => r.data[h] || "")]
           .map((c) => `"${String(c).replace(/"/g, '""')}"`)
           .join(","),
       ),
@@ -214,21 +228,25 @@ export function UploadWizard({
     URL.revokeObjectURL(url);
   };
 
-  const progress = useMemo(() => {
-    if (!preview || preview.summary.total === 0) return 0;
-    if (result) return 100;
-    return 15;
-  }, [preview, result]);
-
-  const requestedLimit = Math.max(0, Math.floor(Number(auditLimit) || 0));
-  const selectedCount = preview ? (requestedLimit > 0 ? Math.min(requestedLimit, preview.summary.valid) : preview.summary.valid) : 0;
+  const lookup = identifier.trim();
+  const matches = useMemo(() => lookup ? (preview?.eligibleCalls ?? []).filter(
+    (call) => call.recordingUrl === lookup || call.externalCallId === lookup,
+  ) : [], [lookup, preview]);
+  const specificCall = matches.length === 1 ? matches[0] : matches.find((call) => String(call.rowNumber) === selectedRow);
+  const requestedLimit = Number(auditLimit);
+  const eligibleCount = preview?.summary.valid ?? 0;
+  const validCount = Number.isInteger(requestedLimit) && requestedLimit >= 1 && requestedLimit <= eligibleCount;
+  const selectedCount = lookup ? Number(Boolean(specificCall)) : validCount ? requestedLimit : 0;
+  const details = (preview?.targets ?? []).filter((target) => [
+    "external_call_id", "agent_name", "agent_id", "call_date", "duration", "disposition",
+  ].includes(target.key) && mapping[target.key]);
 
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="Upload call metadata" subtitle="Pick a client and campaign, upload your file, set how many calls to audit, then import." />
+        <CardHeader title="Import calls for audit" subtitle="Upload a spreadsheet, review the recordings, and choose which calls to audit." />
         <div className="space-y-4 p-4">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="text-xs font-medium text-ink-soft">Client *</span>
               <Select
@@ -240,7 +258,7 @@ export function UploadWizard({
                   setPreview(null);
                   setFile(null);
                 }}
-                disabled={clients.length === 0}
+                disabled={clients.length === 0 || loading || importing}
               >
                 {clients.length === 0 ? <option value="">No clients yet</option> : null}
                 {clients.map((c) => (
@@ -255,7 +273,7 @@ export function UploadWizard({
               <Select
                 value={campaignId}
                 onChange={(e) => setCampaignId(e.target.value)}
-                disabled={clientCampaigns.length === 0}
+                disabled={clientCampaigns.length === 0 || importing}
               >
                 <option value="">{clientCampaigns.length === 0 ? "No campaigns yet" : "Select a campaign"}</option>
                 {clientCampaigns.map((c) => (
@@ -264,19 +282,6 @@ export function UploadWizard({
                   </option>
                 ))}
               </Select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-ink-soft">How many calls to audit?</span>
-              <input
-                type="number"
-                min={1}
-                max={20000}
-                value={auditLimit}
-                onChange={(e) => setAuditLimit(e.target.value)}
-                placeholder="All calls"
-                className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
-              />
-              <span className="block text-[10px] text-muted">First N valid calls are imported and audited. Leave blank to audit all.</span>
             </label>
           </div>
 
@@ -291,7 +296,7 @@ export function UploadWizard({
                     placeholder="Client / organisation name"
                     className="h-8 min-w-[220px] flex-1 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand"
                   />
-                  <Button size="sm" variant="secondary" loading={creating === "client"} onClick={createClient}>
+                  <Button size="sm" variant="secondary" loading={creating === "client"} disabled={loading || importing} onClick={createClient}>
                     Create client
                   </Button>
                 </div>
@@ -311,7 +316,7 @@ export function UploadWizard({
                   placeholder="Campaign / process name"
                   className="h-8 min-w-[220px] flex-1 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand"
                 />
-                <Button size="sm" variant="secondary" loading={creating === "campaign"} onClick={createCampaign}>
+                <Button size="sm" variant="secondary" loading={creating === "campaign"} disabled={loading || importing} onClick={createCampaign}>
                   Create campaign
                 </Button>
               </div>
@@ -330,16 +335,16 @@ export function UploadWizard({
               handleFile(e.dataTransfer.files?.[0]);
             }}
             className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
-              dragging ? "border-brand bg-brand-soft/40" : "border-line-strong bg-surface-2/60"
+              dragging ? "border-brand bg-brand-soft/40" : "border-brand/30 bg-linear-to-br from-brand-soft/65 to-surface-2/80"
             }`}
           >
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-surface text-brand shadow-sm">
+            <span className="grid h-12 w-12 place-items-center rounded-xl border border-brand/20 bg-surface text-brand shadow-sm shadow-sm">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             </span>
             <p className="text-sm font-medium text-ink">{file ? file.name : "Drag & drop your call file"}</p>
             <p className="text-[11px] text-muted">.xlsx or .csv · recording_url is the only mandatory column · max 20,000 rows</p>
             <div className="mt-1 flex flex-wrap justify-center gap-2">
-              <Button size="sm" variant="secondary" onClick={() => inputRef.current?.click()}>
+              <Button size="sm" variant="secondary" disabled={loading || importing} onClick={() => inputRef.current?.click()}>
                 <FileSpreadsheet className="h-3.5 w-3.5" /> Choose file
               </Button>
               <LinkButton size="sm" variant="outline" href="/api/uploads/template">
@@ -351,38 +356,39 @@ export function UploadWizard({
               type="file"
               accept=".xlsx,.csv"
               className="hidden"
-              onChange={(e) => handleFile(e.target.files?.[0])}
+              onChange={(e) => {
+                handleFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
             />
           </div>
 
           {preview ? (
             <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-live="polite">
                 {[
-                  { label: "Rows detected", value: preview.summary.total, tone: "neutral" as const },
-                  { label: "Will be audited", value: selectedCount, tone: "success" as const },
-                  { label: "Duplicates", value: preview.summary.duplicates, tone: "warn" as const },
-                  { label: "Invalid", value: preview.summary.invalid, tone: "danger" as const },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-lg border border-line bg-surface-2 p-2.5">
-                    <p className="text-[10px] uppercase tracking-wide text-muted">{s.label}</p>
-                    <p className="text-lg font-semibold text-ink">{formatNumber(s.value)}</p>
+                  { label: "Rows in file", value: preview.summary.total, icon: FileSpreadsheet, color: "bg-surface-2 text-ink-soft" },
+                  { label: "Valid recording URLs", value: preview.summary.recordingUrls, icon: Link2, color: "bg-brand-soft text-brand-ink" },
+                  { label: "Ready to audit", value: preview.summary.valid, icon: CheckCircle2, color: "bg-success-soft text-success" },
+                  { label: "Rows with issues", value: preview.summary.invalid, icon: AlertCircle, color: "bg-warn-soft text-warn" },
+                ].map(({ label, value, icon: Icon, color }) => (
+                  <div key={label} className="rounded-xl border border-line bg-surface p-3 shadow-sm sm:p-4">
+                    <Icon aria-hidden="true" className={"mb-3 box-content h-4 w-4 rounded-lg p-2 " + color} />
+                    <p className="text-2xl font-semibold tracking-tight text-ink">{formatNumber(value)}</p>
+                    <p className="mt-1 text-xs text-muted">{label}</p>
                   </div>
                 ))}
               </div>
 
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-ink">Column mapping</h4>
-                  <span className="text-[10px] text-muted">Auto-mapped from your headers · adjust as needed</span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <details className="rounded-xl border border-line bg-surface-2/40 p-3">
+                <summary className="cursor-pointer text-sm font-medium text-ink">Column mapping <span className="ml-2 text-xs font-normal text-muted">{Object.keys(mapping).length} mapped</span></summary>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {preview.targets.map((t) => (
                     <label key={t.key} className="space-y-1">
                       <span className="text-[11px] font-medium text-ink-soft">
                         {t.label} {t.required ? <span className="text-danger">*</span> : null}
                       </span>
-                      <Select value={mapping[t.key] || ""} onChange={(e) => remap(t.key, e.target.value)} className="h-8 text-xs">
+                      <Select disabled={importing} value={mapping[t.key] || ""} onChange={(e) => remap(t.key, e.target.value)} className="h-8 text-xs">
                         <option value="">— Not mapped —</option>
                         {preview.headers.map((h) => (
                           <option key={h} value={h}>
@@ -393,17 +399,22 @@ export function UploadWizard({
                     </label>
                   ))}
                 </div>
-              </div>
+              </details>
 
-              <div className="overflow-hidden rounded-lg border border-line">
-                <TableShell head={["Row", "Recording URL", "Validity", "Issues"]} dense>
+              <div className="overflow-hidden rounded-xl border border-line">
+                <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-2/40 px-4 py-3">
+                  <h3 className="text-sm font-semibold text-ink">Spreadsheet preview</h3>
+                  <span className="text-xs text-muted">First {preview.preview.length} rows</span>
+                </div>
+                <TableShell head={["Row", "Recording URL", ...details.map((field) => field.label), "Status", "Issues"]} dense>
                   {preview.preview.map((row) => (
                     <tr key={row.rowNumber}>
                       <Td className="text-muted">{row.rowNumber}</Td>
                       <Td className="max-w-[280px] truncate font-mono text-[10px]">{row.recordingUrl || "—"}</Td>
-                      <Td>{row.valid && !row.duplicates.length ? <Badge tone="success">Ready</Badge> : row.duplicates.length ? <Badge tone="warn">Duplicate</Badge> : <Badge tone="danger">Invalid</Badge>}</Td>
+                      {details.map((field) => <Td key={field.key} className="max-w-40 truncate">{row.data[mapping[field.key]] || "\u2014"}</Td>)}
+                      <Td>{row.valid ? <Badge tone="success">Ready</Badge> : <Badge tone="danger">Invalid</Badge>}</Td>
                       <Td className="max-w-[320px] text-[10px] text-muted">
-                        {[...row.errors, ...row.duplicates].join("; ") || "—"}
+                        {row.errors.join("; ") || "—"}
                       </Td>
                     </tr>
                   ))}
@@ -413,19 +424,13 @@ export function UploadWizard({
               {preview.invalidRows.length ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2">
                   <p className="flex items-center gap-1.5 text-[11px] text-warn">
-                    <AlertCircle className="h-3.5 w-3.5" /> {preview.invalidRows.length} rows will be skipped (invalid or duplicate).
+                    <AlertCircle className="h-3.5 w-3.5" /> {preview.invalidRows.length} invalid rows will be skipped.
                   </p>
                   <Button size="sm" variant="outline" onClick={downloadFailed}>
                     <Download className="h-3 w-3" /> Failed row report
                   </Button>
                 </div>
               ) : null}
-
-              <ProgressBar
-                value={progress}
-                label={result ? "Import complete" : `${selectedCount} of ${preview.summary.valid} valid calls will be audited`}
-                tone={result ? "success" : "brand"}
-              />
 
               {result ? (
                 <div className="flex items-start gap-2 rounded-lg border border-success/30 bg-success-soft px-3 py-2.5">
@@ -441,32 +446,57 @@ export function UploadWizard({
                   </LinkButton>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setPreview(null);
-                      setFile(null);
-                    }}
-                  >
-                    <X className="h-3.5 w-3.5" /> Clear
-                  </Button>
-                  <Button onClick={commit} loading={importing} disabled={!selectedCount || !campaignId}>
-                    <Upload className="h-3.5 w-3.5" /> Import &amp; audit {selectedCount} calls
-                  </Button>
-                </div>
+                <section className="overflow-hidden rounded-xl border border-brand/25 bg-surface shadow-sm">
+                  <div className="border-b border-brand/15 bg-brand-soft/45 px-4 py-3 sm:px-5">
+                    <h3 className="text-base font-semibold text-ink">Choose calls to audit</h3>
+                    <p className="mt-0.5 text-xs text-muted">{formatNumber(eligibleCount)} calls are ready from this spreadsheet.</p>
+                  </div>
+                  <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
+                    <label className="space-y-1.5">
+                      <span className="text-sm font-medium text-ink">How many calls do you want to audit?</span>
+                      <input type="number" min={1} max={eligibleCount} step={1} value={auditLimit} disabled={Boolean(lookup) || !eligibleCount || importing} onChange={(e) => setAuditLimit(e.target.value)} placeholder={eligibleCount ? "Enter a number" : "No calls available"} className="h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand disabled:opacity-50" />
+                      <span className="block text-xs text-muted">{auditLimit && !lookup && !validCount ? "Enter a whole number between 1 and " + eligibleCount + "." : "Calls are taken in spreadsheet order."}</span>
+                    </label>
+                    <div className="space-y-1.5">
+                      <label htmlFor="specific-call" className="block text-sm font-medium text-ink">Audit a specific call <span className="font-normal text-muted">(optional)</span></label>
+                      <div className="relative">
+                        <Search aria-hidden="true" className="absolute left-3 top-3 h-4 w-4 text-muted" />
+                        <input id="specific-call" type="text" value={identifier} disabled={!eligibleCount || importing} onChange={(e) => { setIdentifier(e.target.value); setSelectedRow(""); }} placeholder="Paste a recording URL or external call ID" className="h-10 w-full rounded-lg border border-line bg-surface pl-9 pr-3 text-sm text-ink outline-none focus:border-brand disabled:opacity-50" />
+                      </div>
+                      <p aria-live="polite" className="text-xs text-muted">{lookup ? specificCall ? "Selected spreadsheet row " + specificCall.rowNumber + "." : matches.length ? "Multiple rows match. Choose the one to audit." : "No audit-ready call matches this URL or ID." : "A specific call takes priority over the audit count."}</p>
+                      {matches.length > 1 ? (
+                        <Select aria-label="Matching spreadsheet row" disabled={importing} value={selectedRow} onChange={(e) => setSelectedRow(e.target.value)}>
+                          <option value="">Choose a matching row</option>
+                          {matches.map((call) => <option key={call.rowNumber} value={call.rowNumber}>Row {call.rowNumber}{call.externalCallId ? " \u00b7 " + call.externalCallId : ""}</option>)}
+                        </Select>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-2/55 px-4 py-3 sm:px-5">
+                    <Button variant="ghost" disabled={importing} onClick={() => { setPreview(null); setFile(null); }}><X className="h-4 w-4" /> Clear file</Button>
+                    <Button disabled={!selectedCount || !campaignId} onClick={() => setConfirming(true)}><Play className="h-4 w-4" /> Review audit selection</Button>
+                  </div>
+                </section>
               )}
             </>
           ) : null}
         </div>
       </Card>
 
+      <Modal open={confirming} onClose={() => { if (!importing) setConfirming(false); }} title="Confirm audit selection" footer={<>
+        <Button variant="outline" disabled={importing} onClick={() => setConfirming(false)}>Back</Button>
+        <Button loading={importing} disabled={!selectedCount} onClick={commit}>Confirm and queue</Button>
+      </>}>
+        <p className="text-sm text-ink">{formatNumber(selectedCount)} {selectedCount === 1 ? "call will" : "calls will"} be queued from <strong>{preview?.fileName}</strong>.</p>
+        {lookup && specificCall ? <p className="mt-2 text-xs text-muted">Spreadsheet row {specificCall.rowNumber}{specificCall.externalCallId ? " \u00b7 " + specificCall.externalCallId : ""}</p> : null}
+      </Modal>
+
       <Card>
-        <CardHeader title="Upload history" subtitle="Client-scoped batches with idempotency keys to prevent accidental re-processing." />
+        <CardHeader title="Upload history" />
         {history.length === 0 ? (
           <EmptyState title="No uploads yet" description="Your first import will appear here with row-level results." />
         ) : (
-          <TableShell head={["File", "Client / campaign", "Rows", "Imported", "Duplicates", "Invalid", "Status", "Uploaded"]}>
+          <TableShell head={["File", "Client / campaign", "Rows", "Imported", "Invalid", "Status", "Uploaded", ...(["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? ["Actions"] : [])]}>
             {history.map((h) => (
               <tr key={h.id} className="hover:bg-surface-2/60">
                 <Td className="max-w-[220px] truncate font-medium text-ink">{h.fileName}</Td>
@@ -476,12 +506,12 @@ export function UploadWizard({
                 </Td>
                 <Td>{h.totalRows}</Td>
                 <Td className="text-success">{h.importedRows}</Td>
-                <Td className="text-warn">{h.duplicateRows}</Td>
                 <Td className="text-danger">{h.invalidRows}</Td>
                 <Td>
                   <StatusBadge status={h.status} />
                 </Td>
                 <Td className="text-[11px] text-muted">{formatDate(h.createdAt)}</Td>
+                {["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? <Td><DeleteRecordButton href={`/api/crud/upload-batches/${h.id}`} label="Delete upload history" name={h.fileName} description="Removes this batch from upload history. Its calls and queued audits are retained." /></Td> : null}
               </tr>
             ))}
           </TableShell>

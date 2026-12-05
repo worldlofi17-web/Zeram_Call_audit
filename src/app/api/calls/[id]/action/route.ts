@@ -1,3 +1,4 @@
+import { wakeWorkerAfterResponse } from "@/lib/worker-trigger";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -54,8 +55,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       await db.delete(transcriptions).where(eq(transcriptions.callId, id));
       await db.update(calls).set({ status: "QUEUED", needsReview: true, failureReason: null, sttCallId: null, updatedAt: new Date() }).where(eq(calls.id, id));
       await enqueueJob({ callId: id, clientId: call.clientId, stage: "transcribe", priority: 1 });
+      wakeWorkerAfterResponse();
       await logActivity({ user, clientId: call.clientId, action: "CALL_RETRANSCRIBE_REQUESTED", entityType: "call", entityId: id });
-      return jsonOk({ ok: true, status: "QUEUED", message: "Transcription re-queued. The worker will process it on the next tick." });
+      return jsonOk({ ok: true, status: "QUEUED", message: "Transcription re-queued for automatic processing." });
     }
 
     if (body.action === "reaudit") {
@@ -95,6 +97,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
       await db.update(calls).set({ status: "AUDIT_QUEUED", needsReview: false, updatedAt: new Date() }).where(eq(calls.id, id));
       await enqueueJob({ callId: id, clientId: call.clientId, stage: "audit", priority: 1 });
+      wakeWorkerAfterResponse();
       await logActivity({ user, clientId: call.clientId, action: "CALL_REAUDIT_REQUESTED", entityType: "call", entityId: id });
       return jsonOk({ ok: true, status: "AUDIT_QUEUED" });
     }

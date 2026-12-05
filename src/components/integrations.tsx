@@ -1,8 +1,9 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Activity, CheckCircle2, Copy, KeyRound, Mail, Plug, Save, Send, ShieldCheck, Trash2, Webhook, Zap } from "lucide-react";
+import { Activity, CheckCircle2, Copy, KeyRound, Mail, Plug, Save, Send, ShieldCheck, Webhook, Zap } from "lucide-react";
 import { Badge, Button, Card, CardHeader, CodeBlock, CopyButton, Field, Input, Select, StatusBadge, formatDate, useToast } from "@/components/ui";
 import { api, TableShell, Td } from "@/components/forms";
 
@@ -12,7 +13,7 @@ type SettingsResponse = {
     gemini: { configured: boolean; model: string; maxConcurrency: number; mode: string; apiKey: string };
     smtp: { configured: boolean; host: string; port: number; from: string; username: string; mode: string };
     worker: { pollIntervalSeconds: number; tokenConfigured: boolean };
-  };
+  } | null;
   general: { defaultTimezone: string; uploadLimitMb: number; retentionDays: number; piiRedaction: boolean; reportLogoText: string; dailyDigestHour: number };
   worker: { paused: boolean; concurrency: number; maxRetries: number; leaseSeconds: number };
   role: string;
@@ -78,16 +79,6 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
     }
   };
 
-  const revoke = async (id: string) => {
-    try {
-      await api(`/api/crud/api-keys/${id}`, { method: "DELETE" });
-      toast.success("API key revoked");
-      await load();
-    } catch (err) {
-      toast.error("Revoke failed", (err as Error).message);
-    }
-  };
-
   const createWebhook = async () => {
     try {
       await api("/api/crud/webhooks", { method: "POST", body: JSON.stringify({ clientId: webhookForm.clientId, url: webhookForm.url }) });
@@ -99,6 +90,7 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
     }
   };
 
+  const integrations = data?.integrations;
   const example = `curl -X POST https://your-host/api/v1/calls \\
   -H "x-api-key: apk_live_xxx" \\
   -H "Content-Type: application/json" \\
@@ -113,12 +105,12 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 md:grid-cols-3">
-        {data
+      {role === "SUPER_ADMIN" ? <div className="grid gap-3 md:grid-cols-3">
+        {integrations
           ? [
-              { name: "Speech-to-text", mode: data.integrations.stt.mode, detail: `${data.integrations.stt.provider || "stt"}${data.integrations.stt.model ? ` · ${data.integrations.stt.model}` : ""}`, extra: `timeout ${data.integrations.stt.timeoutSeconds}s · concurrency ${data.integrations.stt.maxConcurrency}`, key: data.integrations.stt.apiKey, action: "stt-health" },
-              { name: "Gemini auditing", mode: data.integrations.gemini.mode, detail: data.integrations.gemini.model, extra: `max concurrency ${data.integrations.gemini.maxConcurrency}`, key: data.integrations.gemini.apiKey, action: "gemini-test" },
-              { name: "SMTP email", mode: data.integrations.smtp.mode, detail: data.integrations.smtp.host || "Not configured", extra: `port ${data.integrations.smtp.port} · from ${data.integrations.smtp.from || "—"}`, key: data.integrations.smtp.username, action: "smtp-test" },
+              { name: "Speech-to-text", mode: integrations.stt.mode, detail: `${integrations.stt.provider || "stt"}${integrations.stt.model ? ` · ${integrations.stt.model}` : ""}`, extra: `timeout ${integrations.stt.timeoutSeconds}s · concurrency ${integrations.stt.maxConcurrency}`, key: integrations.stt.apiKey, action: "stt-health" },
+              { name: "Gemini auditing", mode: integrations.gemini.mode, detail: integrations.gemini.model, extra: `max concurrency ${integrations.gemini.maxConcurrency}`, key: integrations.gemini.apiKey, action: "gemini-test" },
+              { name: "SMTP email", mode: integrations.smtp.mode, detail: integrations.smtp.host || "Not configured", extra: `port ${integrations.smtp.port} · from ${integrations.smtp.from || "—"}`, key: integrations.smtp.username, action: "smtp-test" },
             ].map((card) => (
               <Card key={card.name}>
                 <CardHeader
@@ -139,7 +131,7 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
               </Card>
             ))
           : Array.from({ length: 3 }).map((_, i) => <Card key={i} className="h-44 animate-pulse bg-surface-2" />)}
-      </div>
+      </div> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -191,10 +183,10 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
                 <Button size="sm" variant="ghost">Worker health</Button>
               </a>
             </div>
-            <p className="sm:col-span-2 text-[10px] text-muted">
+            {role === "SUPER_ADMIN" ? <p className="sm:col-span-2 text-[10px] text-muted">
               External cron can POST to <code className="font-mono">/api/internal/worker</code> with the <code className="font-mono">x-worker-token</code> header. For Groq Whisper, set{" "}
-              <code className="font-mono">STT_PROVIDER=groq</code> and <code className="font-mono">GROQ_API_KEY</code> in backend env.
-            </p>
+              <code className="font-mono">GROQ_API_KEY</code> in backend env.
+            </p> : null}
           </div>
         </Card>
 
@@ -250,10 +242,8 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
                   <StatusBadge status={k.revokedAt ? "CANCELLED" : "ACTIVE"} />
                 </Td>
                 <Td>
-                  {!k.revokedAt ? (
-                    <Button variant="ghost" size="icon" onClick={() => revoke(k.id)} aria-label="Revoke key">
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                  {!k.revokedAt && ["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? (
+                    <DeleteRecordButton href={`/api/crud/api-keys/${k.id}`} label="Revoke API key" name={k.name} success="API key revoked" description="Requests using this API key will stop authenticating." onDeleted={() => { void load(); }} />
                   ) : null}
                 </Td>
               </tr>
@@ -324,7 +314,10 @@ export function IntegrationPanel({ clients, role }: { clients: { id: string; nam
                 {webhooks.map((w) => (
                   <li key={w.id} className="flex items-center justify-between rounded border border-line px-2 py-1.5 text-[10.5px]">
                     <span className="truncate font-mono text-muted">{w.url}</span>
-                    <Badge tone={w.enabled ? "success" : "neutral"}>{w.enabled ? "enabled" : "disabled"}</Badge>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Badge tone={w.enabled ? "success" : "neutral"}>{w.enabled ? "enabled" : "disabled"}</Badge>
+                      {["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? <DeleteRecordButton href={`/api/crud/webhooks/${w.id}`} label="Delete webhook" name={w.url} description="Stops deliveries to this endpoint and removes its delivery history." onDeleted={() => { void load(); }} /> : null}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -440,12 +433,12 @@ export function SystemSettingsPanel({ role }: { role: string }) {
             "Tenant isolation enforced on every API route and export.",
             "Transcripts treated as untrusted data; instruction-injection resistant prompts.",
             "Evidence quotes validated against the transcript before persisting.",
-            "Unreliable transcripts never reach Gemini and never create misconduct alerts.",
+            "Unreliable transcripts are held for review and never create misconduct alerts.",
             "PII (emails, phones, card-like numbers) redacted before AI auditing.",
             "CSV exports neutralise spreadsheet formula injection.",
             "API keys stored as SHA-256 hashes and shown once.",
             "Webhook egress is SSRF-validated and HMAC-signed.",
-            "Simulated email/STT/Gemini results are always labelled in the UI.",
+            "Simulated emails, transcripts and audits are labelled.",
           ].map((item) => (
             <li key={item} className="flex gap-1.5">
               <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" /> {item}

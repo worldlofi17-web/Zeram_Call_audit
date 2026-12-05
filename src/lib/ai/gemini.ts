@@ -118,7 +118,7 @@ export async function runGeminiAudit(input: {
             { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_ONLY_HIGH" },
           ],
         }),
-        signal: AbortSignal.timeout(120000),
+        signal: AbortSignal.timeout(process.env.VERCEL === "1" ? 60_000 : 120_000),
       });
 
       if (response.status === 429 || response.status >= 500) {

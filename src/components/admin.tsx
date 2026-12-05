@@ -1,5 +1,6 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Search, Trash2, Users2 } from "lucide-react";
@@ -212,7 +213,7 @@ export function ClientForm({
         <div className="space-y-3 rounded-lg border border-line bg-surface-2/50 p-3 sm:col-span-2">
           <div>
             <p className="text-xs font-semibold text-ink">Audit eligibility</p>
-            <p className="text-[11px] text-muted">Short or incomplete recordings are marked NOT_AUDITABLE and skipped before Gemini unless a campaign overrides these values.</p>
+            <p className="text-[11px] text-muted">Short or incomplete recordings are marked NOT_AUDITABLE and skipped before auditing unless a campaign overrides these values.</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Minimum call duration (seconds)" hint="Short recordings filter">
@@ -229,7 +230,7 @@ export function ClientForm({
             </Field>
           </div>
           <div className="flex flex-wrap gap-4">
-            <Checkbox label="Skip Gemini for ineligible calls" checked={form.skipGeminiForIneligible} onChange={(v) => set("skipGeminiForIneligible", v)} />
+            <Checkbox label="Skip auditing for ineligible calls" checked={form.skipGeminiForIneligible} onChange={(v) => set("skipGeminiForIneligible", v)} />
             <Checkbox label="Save transcription of skipped calls" checked={form.saveTranscriptionForSkipped} onChange={(v) => set("saveTranscriptionForSkipped", v)} />
           </div>
         </div>
@@ -360,6 +361,7 @@ export function ClientManager({ clients, role }: { clients: ClientRow[]; role: s
                       Open
                     </Button>
                   </a>
+                  {role === "SUPER_ADMIN" ? <DeleteRecordButton href={`/api/crud/clients/${client.id}`} label="Delete client" name={client.name} success="Client removed" description="Removes this client from Clients and Wallets and blocks its user and API access. Audit history and the wallet ledger are retained." /> : null}
                   {role === "SUPER_ADMIN" ? (
                     <Select
                       value={client.status}
@@ -521,9 +523,10 @@ export function CampaignManager({
               </Td>
               <Td>
                 {canEdit ? (
-                  <Button variant="ghost" size="icon" onClick={() => openEdit(c)} aria-label="Edit campaign">
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="icon" onClick={() => openEdit(c)} aria-label="Edit campaign"><Pencil className="h-3.5 w-3.5" /></Button>
+                    {c.status !== "ARCHIVED" ? <DeleteRecordButton href={`/api/crud/campaigns/${c.id}`} label="Delete campaign" name={c.name} success="Campaign archived" description="Archives the campaign and stops new imports into it. Existing calls and audits are retained." /> : null}
+                  </div>
                 ) : (
                   <span className="text-[11px] text-muted">Read only</span>
                 )}
@@ -574,10 +577,10 @@ export function CampaignManager({
             <Field label="Min audit coverage override (%)" hint="Blank uses the client default">
               <Input type="number" min={0} max={100} value={form.minAuditCoveragePercent} onChange={(e) => setForm({ ...form, minAuditCoveragePercent: e.target.value })} />
             </Field>
-            <Field label="Skip Gemini for ineligible calls">
+            <Field label="Skip auditing for ineligible calls">
               <Select value={form.skipGeminiForIneligible} onChange={(e) => setForm({ ...form, skipGeminiForIneligible: e.target.value })}>
                 <option value="">Use client default</option>
-                <option value="true">Yes - skip before Gemini</option>
+                <option value="true">Yes - skip before auditing</option>
                 <option value="false">No - audit anyway</option>
               </Select>
             </Field>
@@ -791,6 +794,7 @@ export function ParameterBuilder({ parameters, clientId, role }: { parameters: P
                       <Button variant="ghost" size="icon" onClick={() => openEdit(p)} aria-label="Edit parameter">
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
+                      {p.active ? <DeleteRecordButton href={`/api/crud/audit-parameters/${p.id}`} label="Delete parameter" name={p.name} success="Parameter deactivated" description="Marks this parameter inactive so it is skipped in future audits. Its existing scores and history are retained." /> : null}
                     </div>
                   ) : null}
                 </Td>
@@ -883,7 +887,7 @@ export type UserRow = {
   lastLoginAt: string | Date | null;
 };
 
-export function UserManager({ users, clients, role }: { users: UserRow[]; clients: Option[]; role: string }) {
+export function UserManager({ users, clients, role, currentUserId }: { users: UserRow[]; clients: Option[]; role: string; currentUserId: string }) {
   const router = useRouter();
   const toast = useToast();
   const makeBlank = (clientId = clients[0]?.id || "") => ({
@@ -1023,6 +1027,7 @@ export function UserManager({ users, clients, role }: { users: UserRow[]; client
                   <Button variant="ghost" size="icon" onClick={() => openEdit(u)} aria-label={`Edit ${u.name}`}>
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
+                  {u.id !== currentUserId && (role === "SUPER_ADMIN" || (role === "CLIENT_ADMIN" && u.role !== "SUPER_ADMIN")) ? <DeleteRecordButton href={`/api/crud/users/${u.id}`} label="Delete login" name={u.name} success="Login removed" description="Disables sign-in for this user. Their activity and audit history are retained." /> : null}
                 </div>
               </Td>
             </tr>
@@ -1385,9 +1390,10 @@ export function AlertRuleBuilder({
                 <StatusBadge status={r.enabled ? "ACTIVE" : "INACTIVE"} />
               </Td>
               <Td>
-                <Button variant="ghost" size="icon" onClick={() => openEdit(r)} aria-label="Edit rule">
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
+                {["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="icon" onClick={() => openEdit(r)} aria-label="Edit rule"><Pencil className="h-3.5 w-3.5" /></Button>
+                  <DeleteRecordButton href={`/api/crud/alert-rules/${r.id}`} label="Delete alert rule" name={r.name} description="Stops this rule from generating future alerts. Alerts already created are retained." />
+                </div> : null}
               </Td>
             </tr>
           ))}
@@ -1542,7 +1548,7 @@ export function DangerZone({ clientId }: { clientId: string }) {
             <Trash2 className="h-3.5 w-3.5" /> Delete client
           </Button>
         </div>
-        <Field label="Type DELETE to confirm permanent removal" hint="Soft delete retains audit history for compliance.">
+        <Field label="Type DELETE to remove the client" hint="Soft delete retains audit history for compliance.">
           <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </Field>
       </div>

@@ -631,7 +631,7 @@ async function handleAudit(job: ProcessingJob) {
     return `Audited with ${result.model}: score ${scoreResult.score ?? "n/a"} (coverage ${scoreResult.coverage}%)`;
 }
 
-async function recoverStaleJobs(leaseSeconds: number, clientId: string | null = null) {
+async function recoverStaleJobs(clientId: string | null) {
   const clientFilter = clientId ? sql`AND client_id = ${clientId}` : sql``;
   const result = await db.execute(sql`
     UPDATE processing_jobs
@@ -640,22 +640,35 @@ async function recoverStaleJobs(leaseSeconds: number, clientId: string | null = 
     WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now() ${clientFilter}
   `);
   const recovered = result.count;
-  return { recovered, leaseSeconds };
+  return { recovered };
 }
 
-export async function runWorker(limit = 5, worker = `worker-${process.pid}`, clientId: string | null = null) {
+export async function nextWorkerDelay(): Promise<number | null> {
+  const [row] = await db.execute(sql`
+    SELECT CEIL(EXTRACT(EPOCH FROM (MIN(CASE
+      WHEN status = 'pending' THEN available_at
+      WHEN status = 'running' THEN lease_until
+    END) - now())))::integer AS delay
+    FROM processing_jobs
+    WHERE status IN ('pending', 'running')
+  `);
+  return row?.delay == null ? null : Math.max(0, Number(row.delay));
+}
+
+export async function runWorker(limit = 5, worker = `worker-${process.pid}`, clientId: string | null = null, minimumLeaseSeconds = 0) {
   const settings = await getWorkerSettings();
   if (settings.paused) {
     return { paused: true, claimed: 0, succeeded: 0, failed: 0, recovered: 0, messages: [] as string[] };
   }
-  const stale = await recoverStaleJobs(settings.leaseSeconds, clientId);
+  const leaseSeconds = Math.max(settings.leaseSeconds, minimumLeaseSeconds);
+  const stale = await recoverStaleJobs(clientId);
   const claimLimit = Math.min(limit, settings.concurrency * 2, 20);
   const claimToken = `${worker}-${randomUUID()}`;
   const clientFilter = clientId ? sql`AND client_id = ${clientId}` : sql``;
   await db.execute(sql`
     UPDATE processing_jobs
     SET status = 'running', locked_by = ${claimToken},
-        lease_until = now() + ${settings.leaseSeconds} * interval '1 second',
+        lease_until = now() + ${leaseSeconds} * interval '1 second',
         started_at = COALESCE(started_at, now()), attempts = attempts + 1, updated_at = now()
     WHERE id IN (
       SELECT id FROM (

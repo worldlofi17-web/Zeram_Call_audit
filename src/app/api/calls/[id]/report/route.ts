@@ -49,7 +49,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
             { field: "Call outcome", value: audit?.callOutcome || "—" },
             { field: "Customer sentiment", value: audit?.customerSentiment || "—" },
             { field: "Transcription quality", value: transcription?.qualityStatus || "No transcription" },
-            { field: "Model", value: `${audit?.model || "—"} (prompt v${audit?.promptVersion ?? "—"})` },
           ],
         },
         {

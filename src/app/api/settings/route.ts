@@ -22,12 +22,12 @@ export async function GET() {
     const status = integrationStatus();
     const platformWide = user.role === "SUPER_ADMIN";
     return jsonOk({
-      integrations: {
-        stt: { ...status.stt, apiKey: maskSecret(runtimeConfig.stt.provider === "groq" ? runtimeConfig.stt.groqApiKey : runtimeConfig.stt.apiKey) },
+      integrations: platformWide ? {
+        stt: { ...status.stt, apiKey: maskSecret(runtimeConfig.stt.groqApiKey) },
         gemini: { ...status.gemini, apiKey: maskSecret(runtimeConfig.gemini.apiKey) },
         smtp: { ...status.smtp, username: maskSecret(runtimeConfig.smtp.username), password: "••••••••" },
         worker: { pollIntervalSeconds: runtimeConfig.worker.pollIntervalSeconds, tokenConfigured: Boolean(runtimeConfig.worker.authToken) },
-      },
+      } : null,
       general: {
         defaultTimezone: general.defaultTimezone || "Asia/Kolkata",
         uploadLimitMb: general.uploadLimitMb || runtimeConfig.upload.maxSizeMb,
@@ -88,10 +88,12 @@ export async function POST(request: Request) {
         return jsonOk({ ok: true, worker: value });
       }
       case "stt-health": {
+        if (user.role !== "SUPER_ADMIN") return jsonError("Not permitted", 403);
         const health = await sttHealthCheck();
         return jsonOk({ ok: health.reachable, ...health });
       }
       case "gemini-test": {
+        if (user.role !== "SUPER_ADMIN") return jsonError("Not permitted", 403);
         if (!runtimeConfig.gemini.apiKey) {
           if (!runtimeConfig.allowSimulation) {
             return jsonOk({

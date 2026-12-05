@@ -1,8 +1,9 @@
+import { wakeWorkerAfterResponse } from "@/lib/worker-trigger";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { calls, campaigns, clients, processingJobs } from "@/db/schema";
 import { requireApiUser, tenantScope } from "@/lib/auth";
-import { handleApiError, jsonError, jsonOk } from "@/lib/http";
+import { handleApiError, jsonError, jsonOk, processingMessage } from "@/lib/http";
 import { cancelJobs, queueStats, retryFailedJobs, retryJobs, runWorker, setQueuePaused } from "@/lib/pipeline";
 
 export const maxDuration = 120;
@@ -53,7 +54,10 @@ export async function GET(request: Request) {
       .limit(150);
 
     const stats = await queueStats(scope);
-    return jsonOk({ stats, jobs });
+    return jsonOk({ stats, jobs: jobs.map((job) => ({
+      ...job,
+      lastError: processingMessage(job.lastError, user.role === "SUPER_ADMIN"),
+    })) });
   } catch (error) {
     return handleApiError(error);
   }
@@ -68,15 +72,17 @@ export async function POST(request: Request) {
     switch (body.action) {
       case "tick": {
         const result = await runWorker(Math.min(20, body.limit || 4), `ui-${user.id.slice(0, 8)}`, scope);
-        return jsonOk(result);
+        return jsonOk(user.role === "SUPER_ADMIN" ? result : { ...result, messages: [] });
       }
       case "retry": {
         const ids = body.ids || [];
         const count = await retryJobs(ids, scope);
+        if (count) wakeWorkerAfterResponse();
         return jsonOk({ retried: count });
       }
       case "retry-failed": {
         const count = await retryFailedJobs(scope);
+        if (count) wakeWorkerAfterResponse();
         return jsonOk({ retried: count });
       }
       case "cancel": {
@@ -87,11 +93,13 @@ export async function POST(request: Request) {
       case "resume": {
         if (user.role !== "SUPER_ADMIN") return jsonError("Only a super admin can pause or resume the shared worker", 403);
         const settings = await setQueuePaused(body.action === "pause", user.id);
+        if (!settings.paused) wakeWorkerAfterResponse();
         return jsonOk(settings);
       }
       case "retry-all-failed-notifications": {
         if (user.role !== "SUPER_ADMIN") return jsonError("Not permitted", 403);
         const count = await retryFailedJobs(scope);
+        if (count) wakeWorkerAfterResponse();
         return jsonOk({ retried: count });
       }
       default:
@@ -108,8 +116,12 @@ export async function DELETE(request: Request) {
     const url = new URL(request.url);
     const ids = (url.searchParams.get("ids") || "").split(",").filter(Boolean);
     if (!ids.length) return jsonError("No job ids provided", 400);
-    await db.delete(processingJobs).where(inArray(processingJobs.id, ids));
-    return jsonOk({ deleted: ids.length });
+    const removed = await db.delete(processingJobs).where(and(
+      inArray(processingJobs.id, ids),
+      inArray(processingJobs.status, ["completed", "failed", "cancelled"]),
+    )).returning({ id: processingJobs.id });
+    if (!removed.length) return jsonError("Only completed, failed, or cancelled jobs can be deleted.", 409);
+    return jsonOk({ deleted: removed.length });
   } catch (error) {
     return handleApiError(error);
   }

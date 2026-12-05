@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
+import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import {
   auditParameterResults,
@@ -76,7 +77,7 @@ export type ReportDataset = {
   rowCount: number;
 };
 
-export async function buildReport(type: ReportType, filters: ReportFilters, scopedClientId: string | null): Promise<ReportDataset> {
+export async function buildReport(type: ReportType, filters: ReportFilters, scopedClientId: string | null, isSuperAdmin = false): Promise<ReportDataset> {
   const scope = scopedClientId ?? filters.clientId ?? null;
   const where = callScope(scopedClientId, filters);
   const clientRow = scope ? (await db.select().from(clients).where(eq(clients.id, scope)).limit(1))[0] : null;
@@ -386,7 +387,7 @@ export async function buildReport(type: ReportType, filters: ReportFilters, scop
         { header: "Retries", key: "retries", width: 10, type: "number" },
         { header: "Last update", key: "updatedAt", width: 20, type: "date" },
       ],
-      rows: rows.map((r) => ({ ...r, campaign: r.campaign || "—", reason: r.reason || "—" })),
+      rows: rows.map((r) => ({ ...r, campaign: r.campaign || "—", reason: processingMessage(r.reason, isSuperAdmin) || "—" })),
     });
   }
 

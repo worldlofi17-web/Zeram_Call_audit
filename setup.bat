@@ -24,7 +24,7 @@ call npx drizzle-kit push || goto :error
 
 echo.
 echo Setup complete.
-echo   1. Edit .env with your MySQL connection, JWT_SECRET, STT_API_KEY, GEMINI_API_KEY and SMTP settings.
+echo   1. Edit .env with your MySQL connection, JWT_SECRET, GROQ_API_KEY, GEMINI_API_KEY and SMTP settings.
 echo   2. Run start.bat
 pause
 exit /b 0

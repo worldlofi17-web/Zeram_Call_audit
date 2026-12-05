@@ -1,4 +1,5 @@
-﻿import { randomUUID } from "node:crypto";
+﻿import { sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import {
   boolean,
   decimal,
@@ -347,8 +348,8 @@ export const calls = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("calls_client_external_uq").on(t.clientId, t.externalCallId),
-    uniqueIndex("calls_client_url_uq").on(t.clientId, t.recordingUrlHash),
+    uniqueIndex("calls_api_client_external_uq").on(t.clientId, t.externalCallId).where(sql`${t.source} = 'API'`),
+    uniqueIndex("calls_api_client_url_uq").on(t.clientId, t.recordingUrlHash).where(sql`${t.source} = 'API'`),
     uniqueIndex("calls_ref_uq").on(t.ref),
     index("calls_client_date_idx").on(t.clientId, t.callDate),
     index("calls_status_idx").on(t.status),

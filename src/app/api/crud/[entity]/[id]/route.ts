@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import {
   alertRules,
@@ -6,8 +6,10 @@ import {
   campaigns,
   clientApiKeys,
   clients,
+  generatedReports,
   promptTemplates,
   promptVersions,
+  uploadBatches,
   users,
   webhookEndpoints,
 } from "@/db/schema";
@@ -32,6 +34,10 @@ async function loadEntity(entity: string, id: string): Promise<AnyRow | undefine
       return (await db.select().from(users).where(eq(users.id, id)).limit(1))[0];
     case "api-keys":
       return (await db.select().from(clientApiKeys).where(eq(clientApiKeys.id, id)).limit(1))[0];
+    case "reports":
+      return (await db.select({ id: generatedReports.id, clientId: generatedReports.clientId }).from(generatedReports).where(eq(generatedReports.id, id)).limit(1))[0];
+    case "upload-batches":
+      return (await db.select({ id: uploadBatches.id, clientId: uploadBatches.clientId }).from(uploadBatches).where(eq(uploadBatches.id, id)).limit(1))[0];
     case "webhooks":
       return (await db.select().from(webhookEndpoints).where(eq(webhookEndpoints.id, id)).limit(1))[0];
     default:
@@ -107,8 +113,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ en
           delete patch.costPerSuccessfulAudit;
           delete patch.currency;
         }
-        await db.update(clients).set({ ...patch, updatedAt: new Date() }).where(eq(clients.id, id));
-        const updated = (await db.select().from(clients).where(eq(clients.id, id)).limit(1))[0];
+        const [updated] = await db.update(clients).set({ ...patch, updatedAt: new Date() })
+          .where(and(eq(clients.id, id), isNull(clients.deletedAt))).returning();
+        if (!updated) return jsonError("Client not found", 404);
         await logActivity({ user, clientId: id, action: "CLIENT_UPDATED", entityType: "client", entityId: id, detail: { fields: Object.keys(patch) } });
         return jsonOk(updated);
       }
@@ -314,13 +321,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ en
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ entity: string; id: string }> }) {
+export async function DELETE(_request: Request, { params }: { params: Promise<{ entity: string; id: string }> }) {
   try {
     const user = await requireApiUser();
     if (!["SUPER_ADMIN", "CLIENT_ADMIN"].includes(user.role)) return jsonError("Not permitted", 403);
     const { entity, id } = await params;
     const before = await loadEntity(entity, id);
     if (!before) return jsonError("Record not found", 404);
+    if (entity === "users" && id === user.id) return jsonError("You cannot delete your own login.", 409);
+    if (entity === "reports" && !before.clientId && user.role !== "SUPER_ADMIN") return jsonError("Not permitted", 403);
     if (entity === "users" && user.role !== "SUPER_ADMIN") {
       const targetRole = String(before.role || "");
       if (before.clientId !== user.clientId || targetRole === "SUPER_ADMIN") return jsonError("Cross-tenant access denied", 403);
@@ -330,8 +339,10 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ e
     switch (entity) {
       case "clients": {
         if (user.role !== "SUPER_ADMIN") return jsonError("Only super admins can delete clients", 403);
-        await db.update(clients).set({ deletedAt: new Date(), status: "INACTIVE", updatedAt: new Date() }).where(eq(clients.id, id));
-        await logActivity({ user, clientId: id, action: "CLIENT_DELETED", entityType: "client", entityId: id });
+        const deletedAt = new Date();
+        const [removed] = await db.update(clients).set({ deletedAt, status: "INACTIVE", updatedAt: deletedAt })
+          .where(and(eq(clients.id, id), isNull(clients.deletedAt))).returning({ id: clients.id });
+        if (removed) await logActivity({ user, clientId: id, action: "CLIENT_DELETED", entityType: "client", entityId: id });
         return jsonOk({ ok: true });
       }
       case "campaigns":
@@ -340,17 +351,42 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ e
       case "audit-parameters":
         await db.update(auditParameters).set({ active: false, updatedAt: new Date() }).where(eq(auditParameters.id, id));
         break;
-      case "prompts":
-        await db.update(promptTemplates).set({ status: "ARCHIVED", active: false, updatedAt: new Date() }).where(eq(promptTemplates.id, id));
+      case "prompts": {
+        await db.transaction(async (tx) => {
+          const updatedAt = new Date();
+          await tx.update(promptTemplates).set({ status: "ARCHIVED", active: false, updatedAt }).where(eq(promptTemplates.id, id));
+          await tx.update(campaigns).set({ promptId: null, updatedAt }).where(and(eq(campaigns.clientId, String(before.clientId)), eq(campaigns.promptId, id)));
+        });
         break;
+      }
       case "alert-rules":
         await db.delete(alertRules).where(eq(alertRules.id, id));
         break;
-      case "users":
-        await db.update(users).set({ deletedAt: new Date(), status: "SUSPENDED", updatedAt: new Date() }).where(eq(users.id, id));
+      case "users": {
+        const deleted = await db.transaction(async (tx) => {
+          const accounts = await tx.select().from(users).where(inArray(users.id, [user.id, id])).orderBy(users.id).for("update");
+          const actor = accounts.find((account) => account.id === user.id);
+          const target = accounts.find((account) => account.id === id);
+          if (!actor || actor.deletedAt || actor.status !== "ACTIVE" || (actor.role !== "SUPER_ADMIN" && (
+            actor.role !== "CLIENT_ADMIN" || !actor.clientId || target?.clientId !== actor.clientId || target.role === "SUPER_ADMIN"
+          ))) return false;
+          if (target && !target.deletedAt) {
+            const deletedAt = new Date();
+            await tx.update(users).set({ deletedAt, status: "SUSPENDED", updatedAt: deletedAt }).where(eq(users.id, id));
+          }
+          return true;
+        });
+        if (!deleted) return jsonError("Not permitted", 403);
         break;
+      }
       case "api-keys":
         await db.update(clientApiKeys).set({ revokedAt: new Date() }).where(eq(clientApiKeys.id, id));
+        break;
+      case "reports":
+        await db.delete(generatedReports).where(eq(generatedReports.id, id));
+        break;
+      case "upload-batches":
+        await db.delete(uploadBatches).where(eq(uploadBatches.id, id));
         break;
       case "webhooks":
         await db.delete(webhookEndpoints).where(eq(webhookEndpoints.id, id));

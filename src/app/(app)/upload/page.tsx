@@ -19,7 +19,6 @@ export default async function UploadPage() {
         fileName: uploadBatches.fileName,
         totalRows: uploadBatches.totalRows,
         importedRows: uploadBatches.importedRows,
-        duplicateRows: uploadBatches.duplicateRows,
         invalidRows: uploadBatches.invalidRows,
         status: uploadBatches.status,
         createdAt: uploadBatches.createdAt,

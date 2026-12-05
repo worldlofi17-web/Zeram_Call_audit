@@ -1,5 +1,22 @@
 {
   "regions": [
     "sin1"
+  ],
+  "functions": {
+    "src/app/api/internal/worker/consume/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "auditpulse-processing",
+          "maxConcurrency": 1
+        }
+      ]
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/internal/worker/recover",
+      "schedule": "0 0 * * *"
+    }
   ]
 }

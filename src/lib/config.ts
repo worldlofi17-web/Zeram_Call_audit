@@ -21,9 +21,6 @@ function usableSecret(value: string | undefined, validate?: (v: string) => boole
 const isPlaceholder = (v: string) =>
   v.length < 20 || /^(replace|repl|your|change|todo|placeholder|xxx|example|demo|sample|dummy|fake|test|not[-_]?set)/i.test(v);
 
-// The Railway STT worker may accept its configured placeholder value as-is, so
-// only an empty key disables live transcription.
-const sttApiKey = usableSecret(process.env.STT_API_KEY);
 const groqApiKey = usableSecret(process.env.GROQ_API_KEY, (v) => !isPlaceholder(v) && /^gsk_/.test(v));
 // Gemini key formats change over time, so validate only against obvious placeholders.
 const geminiApiKey = usableSecret(process.env.GEMINI_API_KEY, (v) => !isPlaceholder(v));
@@ -32,20 +29,12 @@ if (process.env.GEMINI_API_KEY && !geminiApiKey) {
   console.warn("[config] GEMINI_API_KEY looks like a placeholder. Falling back to the labelled simulator. Note: an existing shell environment variable overrides .env - remove it or open a new terminal.");
 }
 
-const sttProviderRaw = (process.env.STT_PROVIDER || "").trim().toLowerCase();
-const sttProvider = sttProviderRaw === "groq" || sttProviderRaw === "external"
-  ? sttProviderRaw
-  : groqApiKey
-    ? "groq"
-    : "external";
-
 export const runtimeConfig = {
   stt: {
-    provider: sttProvider as "groq" | "external",
-    url: process.env.STT_API_URL || "https://sttworker-production.up.railway.app/transcribe",
-    apiKey: sttApiKey,
+    provider: "groq" as const,
+    url: "https://api.groq.com/openai/v1/audio/transcriptions",
     groqApiKey,
-    groqModel: process.env.GROQ_TRANSCRIPTION_MODEL || "whisper-large-v3-turbo",
+    groqModel: "whisper-large-v3",
     timeoutSeconds: Number(process.env.STT_TIMEOUT_SECONDS || 600),
     maxConcurrency: Number(process.env.STT_MAX_CONCURRENCY || 1),
   },
@@ -78,18 +67,13 @@ export const runtimeConfig = {
 };
 
 export function integrationStatus() {
-  const sttConfigured = runtimeConfig.stt.provider === "groq"
-    ? Boolean(runtimeConfig.stt.groqApiKey)
-    : Boolean(runtimeConfig.stt.apiKey);
-  const sttUrl = runtimeConfig.stt.provider === "groq"
-    ? "https://api.groq.com/openai/v1/audio/transcriptions"
-    : runtimeConfig.stt.url;
+  const sttConfigured = Boolean(runtimeConfig.stt.groqApiKey);
   return {
     stt: {
       configured: sttConfigured,
       provider: runtimeConfig.stt.provider,
-      model: runtimeConfig.stt.provider === "groq" ? runtimeConfig.stt.groqModel : "external-stt",
-      url: sttUrl,
+      model: runtimeConfig.stt.groqModel,
+      url: runtimeConfig.stt.url,
       timeoutSeconds: runtimeConfig.stt.timeoutSeconds,
       maxConcurrency: runtimeConfig.stt.maxConcurrency,
       mode: sttConfigured ? ("LIVE" as const) : runtimeConfig.allowSimulation ? ("SIMULATION" as const) : ("DISABLED" as const),

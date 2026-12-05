@@ -1,3 +1,4 @@
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { callCostLedger, calls, clients, users } from "@/db/schema";
@@ -50,7 +51,7 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
         </div>
         <Card>
           <CardHeader title="Client wallets" subtitle="Every successful audit deducts the client's per-audit rate once." />
-          <TableShell head={["Client", "Status", "Balance", "Per successful audit", "Audits left", ""]}>
+          <TableShell head={["Client", "Status", "Balance", "Per successful audit", "Audits left", "Actions"]}>
             {clientRows.map((client) => {
               const balance = Number(client.balanceAmount || 0);
               const rate = Number(client.costPerSuccessfulAudit || 0);
@@ -76,9 +77,12 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
                   <Td className="text-[11px]">{rate > 0 ? formatCurrency(rate, client.currency || "INR") : <span className="text-muted">Not metered</span>}</Td>
                   <Td className="text-[11px]">{remaining === null ? <span className="text-muted">Unlimited</span> : formatNumber(remaining)}</Td>
                   <Td>
+                    <div className="flex flex-wrap items-center gap-1.5">
                     <LinkButton href={`/wallet?clientId=${client.id}`} size="sm" variant="outline">
                       Manage
                     </LinkButton>
+                    <DeleteRecordButton href={`/api/crud/clients/${client.id}`} label="Delete client" name={client.name} showLabel success="Client removed" description="Removes this client from Wallets and Clients and blocks access. The balance and ledger history are retained." />
+                    </div>
                   </Td>
                 </tr>
               );
@@ -124,7 +128,10 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
       <PageHeader
         title={`${selected.name} wallet`}
         description="Recharge credits, set the per-audit rate and review every wallet movement."
-        actions={<StatusBadge status={selected.status} />}
+        actions={<>
+          <StatusBadge status={selected.status} />
+          {user.role === "SUPER_ADMIN" ? <DeleteRecordButton href={`/api/crud/clients/${selected.id}`} label="Delete client" name={selected.name} showLabel redirectTo="/wallet" success="Client removed" description="Removes this client from Wallets and Clients and blocks access. The balance and ledger history are retained." /> : null}
+        </>}
       />
 
       {user.role === "SUPER_ADMIN" ? (

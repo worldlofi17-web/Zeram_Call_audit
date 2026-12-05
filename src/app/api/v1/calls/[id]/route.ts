@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { calls } from "@/db/schema";
-import { jsonError, jsonOk } from "@/lib/http";
+import { jsonError, jsonOk, processingMessage } from "@/lib/http";
 import { authenticateApiKey } from "@/lib/public-api";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -22,7 +22,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     duration_seconds: call.durationSeconds,
     call_date: call.callDate,
     needs_review: call.needsReview,
-    failure_reason: call.failureReason,
+    failure_reason: processingMessage(call.failureReason),
     source: call.source,
   });
 }

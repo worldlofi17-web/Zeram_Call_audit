@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditParameterResults, audits, calls, transcriptions, violations } from "@/db/schema";
-import { jsonError, jsonOk } from "@/lib/http";
+import { jsonError, jsonOk, processingMessage } from "@/lib/http";
 import { authenticateApiKey } from "@/lib/public-api";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; sub: string }> }) {
@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       external_call_id: call.externalCallId,
       status: call.status,
       needs_review: call.needsReview,
-      failure_reason: call.failureReason,
+      failure_reason: processingMessage(call.failureReason),
       updated_at: call.updatedAt,
     });
   }
@@ -55,7 +55,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       customer_intent: audit.customerIntent,
       call_outcome: audit.callOutcome,
       sentiment: { customer: audit.customerSentiment, agent: audit.agentSentiment },
-      model: audit.model,
       prompt_version: audit.promptVersion,
       simulated: audit.isSimulated,
       parameter_results: results.map((r) => ({
@@ -69,7 +68,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       })),
       violations: callViolations,
       coaching: audit.coaching,
-      warnings: audit.warnings,
+      warnings: audit.warnings?.map((warning) => processingMessage(warning)),
     });
   }
 

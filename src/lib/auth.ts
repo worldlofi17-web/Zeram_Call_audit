@@ -86,7 +86,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
         clientStatus: clients.status,
       })
       .from(users)
-      .leftJoin(clients, eq(users.clientId, clients.id))
+      .leftJoin(clients, and(eq(users.clientId, clients.id), isNull(clients.deletedAt)))
       .where(and(eq(users.id, payload.sub), isNull(users.deletedAt)))
       .limit(1);
     const row = rows[0];

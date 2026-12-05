@@ -1,5 +1,6 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Clock, Info, Loader2, Pause, Play, RotateCcw, Trash2, Zap } from "lucide-react";
@@ -313,6 +314,7 @@ export function QueueConsole({ role, clients }: { role: string; clients: { id: s
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     ) : null}
+                    {role === "SUPER_ADMIN" && ["completed", "failed", "cancelled"].includes(job.status) ? <DeleteRecordButton href={`/api/queue?ids=${job.id}`} label="Delete job" name={job.callRef || job.id} description="Removes this job and its attempt history. The call and its audit are retained." onDeleted={() => { setSelected((ids) => ids.filter((id) => id !== job.id)); void load(); }} /> : null}
                   </div>
                 </Td>
               </tr>

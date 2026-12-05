@@ -1,3 +1,4 @@
+import { wakeWorkerAfterResponse } from "@/lib/worker-trigger";
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -21,6 +22,7 @@ export async function POST(request: Request) {
       const parsed = z.object({ calls: z.array(publicCallSchema).min(1).max(100) }).parse(body);
       const results = [];
       for (const item of parsed.calls) results.push(await createCallFromApi(api, item));
+      if (results.some((result) => result.call && !result.duplicate)) wakeWorkerAfterResponse();
       return jsonOk(
         {
           accepted: results.filter((r) => r.call && !r.duplicate).length,
@@ -35,6 +37,7 @@ export async function POST(request: Request) {
     const result = await createCallFromApi(api, parsed);
     if (result.error) return jsonError(result.error, 422);
     if (result.duplicate) return jsonOk({ duplicate: true, call_id: result.call!.id, ref: result.call!.ref, status: result.call!.status }, { status: 200 });
+    wakeWorkerAfterResponse();
     return jsonOk(
       {
         call_id: result.call!.id,

@@ -1,3 +1,4 @@
+import { CallDeleteButton } from "@/components/call-delete-button";
 import Link from "next/link";
 import { and, desc, eq, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
@@ -140,7 +141,7 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
         ))}
       </div>
       <div className="mb-4 overflow-hidden rounded-xl border border-line bg-surface">
-        <TableShell head={["Call", "Client / campaign", "Agent", "Score", "Coverage", "Model", "Audit status", "Call date", ""]}>
+        <TableShell head={["Call", "Client / campaign", "Agent", "Score", "Coverage", user.role === "SUPER_ADMIN" ? "Model / prompt" : "Prompt", "Audit status", "Call date", "Actions"]}>
           {rows.length === 0 ? (
             <tr>
               <Td colSpan={9} className="py-10 text-center text-muted">No audits match these filters.</Td>
@@ -160,7 +161,7 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
                 <Td><ScoreBadge score={r.score} band={r.band} /></Td>
                 <Td className="font-mono text-[11px]">{r.coverage !== null ? `${Math.round(r.coverage)}%` : "—"}</Td>
                 <Td>
-                  <span className="block text-[10px]">{r.model}</span>
+                  {user.role === "SUPER_ADMIN" ? <span className="block text-[10px]">{r.model}</span> : null}
                   <span className="text-[9.5px] text-muted">prompt v{r.promptVersion ?? "—"}{r.simulated ? " · simulated" : ""}</span>
                 </Td>
                 <Td>
@@ -169,7 +170,10 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
                 </Td>
                 <Td className="text-[10px] text-muted">{formatDate(r.callDate)}</Td>
                 <Td>
+                  <div className="flex items-center gap-1">
                   <LinkButton size="sm" variant="outline" href={`/calls/${r.id}`}>Open</LinkButton>
+                  {["SUPER_ADMIN", "CLIENT_ADMIN"].includes(user.role) ? <CallDeleteButton id={r.id} reference={r.ref} /> : null}
+                  </div>
                 </Td>
               </tr>
             ))

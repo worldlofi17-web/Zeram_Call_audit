@@ -1,5 +1,6 @@
 "use client";
 
+import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, FileSpreadsheet, FileText, Plus, Table2 } from "lucide-react";
@@ -182,7 +183,7 @@ export function ReportCenter({
           {reports.length === 0 ? (
             <EmptyState title="No reports yet" description="Generate your first report using the panel on the left." icon={<FileText className="h-5 w-5" />} />
           ) : (
-            <TableShell head={["Report", "Client", "Format", "Rows", "Status", "Created", "Download"]}>
+            <TableShell head={["Report", "Client", "Format", "Rows", "Status", "Created", "Actions"]}>
               {reports.map((r) => (
                 <tr key={r.id} className="hover:bg-surface-2/60">
                   <Td className="font-medium text-ink">{TYPES.find((t) => t.value === r.type)?.label || r.type.replace(/_/g, " ")}</Td>
@@ -196,11 +197,14 @@ export function ReportCenter({
                   </Td>
                   <Td className="text-[11px] text-muted">{formatDate(r.createdAt)}</Td>
                   <Td>
+                    <div className="flex items-center gap-1">
                     <a href={`/api/reports/${r.id}/download`}>
                       <Button size="sm" variant="outline">
                         <Download className="h-3 w-3" /> Download
                       </Button>
                     </a>
+                    {["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role) ? <DeleteRecordButton href={`/api/crud/reports/${r.id}`} label="Delete report" name={r.fileName} description="Removes this report from history. The underlying calls and audits are retained." onDeleted={() => { setReports((list) => list.filter((item) => item.id !== r.id)); setLast((item) => item?.id === r.id ? null : item); }} /> : null}
+                    </div>
                   </Td>
                 </tr>
               ))}

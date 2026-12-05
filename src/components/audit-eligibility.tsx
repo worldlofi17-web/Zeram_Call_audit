@@ -66,7 +66,7 @@ export function AuditEligibilitySettings({ role }: { role: string }) {
     setSaving(true);
     try {
       await api(`/api/crud/clients/${clientId}`, { method: "PATCH", body: JSON.stringify(form) });
-      toast.success("Audit eligibility saved", "Calls below these thresholds will be marked NOT_AUDITABLE and skipped before Gemini.");
+      toast.success("Audit eligibility saved", "Calls below these thresholds will be marked NOT_AUDITABLE and skipped before auditing.");
     } catch (err) {
       toast.error("Could not save audit eligibility", (err as Error).message);
     } finally {
@@ -78,7 +78,7 @@ export function AuditEligibilitySettings({ role }: { role: string }) {
     <Card className="mt-4">
       <CardHeader
         title="Audit eligibility & short-call safeguards"
-        subtitle="Detect short or incomplete recordings before Gemini. Campaign settings can override these client defaults."
+        subtitle="Detect short or incomplete recordings before auditing. Campaign settings can override these client defaults."
         action={<ShieldAlert className="h-4 w-4 text-warning" />}
       />
       <div className="grid gap-3 p-4 sm:grid-cols-2">
@@ -136,7 +136,7 @@ export function AuditEligibilitySettings({ role }: { role: string }) {
           />
         </Field>
         <div className="flex flex-wrap gap-4 sm:col-span-2">
-          <Checkbox label="Skip Gemini for ineligible calls" checked={form.skipGeminiForIneligible} onChange={(value) => set("skipGeminiForIneligible", value)} />
+          <Checkbox label="Skip auditing for ineligible calls" checked={form.skipGeminiForIneligible} onChange={(value) => set("skipGeminiForIneligible", value)} />
           <Checkbox label="Save transcription of skipped calls" checked={form.saveTranscriptionForSkipped} onChange={(value) => set("saveTranscriptionForSkipped", value)} />
         </div>
         <div className="sm:col-span-2">
@@ -144,7 +144,7 @@ export function AuditEligibilitySettings({ role }: { role: string }) {
             Save audit eligibility
           </Button>
           <p className="mt-1 text-[10px] text-muted">
-            Ineligible calls are stored as NOT_AUDITABLE with INSUFFICIENT_CONVERSATION. They do not call Gemini, create misconduct alerts or debit the wallet.
+            Ineligible calls are stored as NOT_AUDITABLE with INSUFFICIENT_CONVERSATION. These calls are excluded from AI auditing, misconduct alerts and wallet charges.
           </p>
         </div>
       </div>

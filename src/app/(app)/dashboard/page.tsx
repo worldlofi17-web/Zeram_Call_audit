@@ -76,7 +76,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <StatCard label="Calls uploaded" value={formatNumber(kpis.totalCalls)} sub={`${formatNumber(kpis.pending)} pending in pipeline`} icon={<PhoneCall className="h-4 w-4" />} tone="info" href="/calls" />
         <StatCard label="Transcribed" value={formatNumber(kpis.transcribed)} sub={`${formatNumber(kpis.audioHours)} audio hours`} icon={<AudioLines className="h-4 w-4" />} tone="info" href="/transcriptions" />
         <StatCard label="Audited" value={formatNumber(kpis.audited)} sub={`${kpis.passRate}% pass rate`} icon={<ClipboardIcon />} tone="success" href="/audits" />
-        <StatCard label="Not auditable" value={formatNumber(kpis.notAuditable)} sub="Short/incomplete; Gemini skipped" icon={<ShieldAlert className="h-4 w-4" />} tone="warn" href="/calls?status=NOT_AUDITABLE" />
+        <StatCard label="Not auditable" value={formatNumber(kpis.notAuditable)} sub="Short/incomplete; audit skipped" icon={<ShieldAlert className="h-4 w-4" />} tone="warn" href="/calls?status=NOT_AUDITABLE" />
         <StatCard label="Average QA score" value={kpis.avgScore ? `${kpis.avgScore}` : "—"} sub="Deterministic weighted score" icon={<Gauge className="h-4 w-4" />} tone="brand" />
         <StatCard label="Critical violations" value={formatNumber(kpis.criticalViolations)} sub="Evidence-backed findings" icon={<ShieldAlert className="h-4 w-4" />} tone="danger" href="/alerts" />
         <StatCard label="Calls needing review" value={formatNumber(kpis.needsReview)} sub="Human decision required" icon={<AlertTriangle className="h-4 w-4" />} tone="warn" href="/audits?status=AUDIT_REVIEW_REQUIRED" />

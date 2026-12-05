@@ -63,7 +63,6 @@ export async function GET() {
       ["Recording URL is the only required field and must be a publicly reachable http(s) audio URL."],
       ["Column names are flexible. Uploads auto-map Recording Link, Audio URL, Recording, etc. to Recording URL."],
       ["Leave Language blank (or use 'auto') to let the STT provider detect the language."],
-      ["Duplicate detection is client-scoped: external_call_id and recording_url are checked per client."],
       ["Maximum 20,000 rows per file. Split larger files into batches."],
       ["Dates accept YYYY-MM-DD or ISO timestamps. Duration is in seconds."],
     ]);

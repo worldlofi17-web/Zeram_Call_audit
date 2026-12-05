@@ -2,9 +2,9 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditParameters, calls, campaigns, clients, promptTemplates, transcriptions } from "@/db/schema";
 import { assertClientAccess, requireApiUser } from "@/lib/auth";
-import { handleApiError, jsonError, jsonOk } from "@/lib/http";
+import { handleApiError, jsonError, jsonOk, processingMessage } from "@/lib/http";
 import { buildAuditRequest, compilePrompt, computeScore, DEFAULT_BANDS, redactPii, sanitizeAiOutput } from "@/lib/audit-engine";
-import { runGeminiAudit } from "@/lib/ai/gemini";
+import { GeminiError, runGeminiAudit } from "@/lib/ai/gemini";
 import { simulateTranscription } from "@/lib/ai/simulator";
 import type { TranscriptSegment } from "@/lib/audit-engine";
 
@@ -116,12 +116,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       prompt: { id: prompt.id, name: prompt.name, version: prompt.version },
       compiledPrompt: compiled,
       variables: ["{{client_name}}", "{{campaign_name}}", "{{transcript}}", "{{segments}}", "{{audio_metrics}}", "{{vad}}", "{{audit_parameters}}", "{{call_metadata}}", "{{language}}"],
-      model: result.model,
+      ...(user.role === "SUPER_ADMIN" ? { model: result.model, tokenUsage: result.tokenUsage } : {}),
       simulated: result.simulated,
       latencyMs: result.latencyMs,
       piiRedactions: redacted.redactions,
       sampleTranscript: isSimulatedSample ? transcript : undefined,
-      output: sanitized.output,
+      output: user.role === "SUPER_ADMIN" ? sanitized.output : {
+        ...sanitized.output,
+        audit_warnings: sanitized.output.audit_warnings?.map((warning) => processingMessage(warning) ?? ""),
+      },
       warnings: sanitized.warnings,
       score: {
         final: score.score,
@@ -131,9 +134,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         needsReview: score.needsReview,
         criticalFailed: score.criticalFailed,
       },
-      tokenUsage: result.tokenUsage,
     });
   } catch (error) {
+    if (error instanceof GeminiError) return jsonError("The audit test could not be completed. Try again later.", 502);
     return handleApiError(error);
   }
 }

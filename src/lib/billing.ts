@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { callCostLedger, clients } from "@/db/schema";
 
@@ -51,7 +51,7 @@ export async function getWalletInfo(clientId: string): Promise<WalletInfo | null
         costPerSuccessfulAudit: clients.costPerSuccessfulAudit,
       })
       .from(clients)
-      .where(eq(clients.id, clientId))
+      .where(and(eq(clients.id, clientId), isNull(clients.deletedAt)))
       .limit(1)
   )[0];
   if (!client) return null;
@@ -79,7 +79,7 @@ export async function creditClientWallet(input: {
   if (!Number.isFinite(amount) || amount <= 0) throw new BillingError("Recharge amount must be greater than zero", {}, 400, "INVALID_AMOUNT");
 
   return db.transaction(async (tx) => {
-    const client = (await tx.select().from(clients).where(eq(clients.id, input.clientId)).for("update").limit(1))[0];
+    const client = (await tx.select().from(clients).where(and(eq(clients.id, input.clientId), isNull(clients.deletedAt))).for("update").limit(1))[0];
     if (!client) throw new BillingError("Client not found", {}, 404, "CLIENT_NOT_FOUND");
 
     const currency = client.currency || "INR";

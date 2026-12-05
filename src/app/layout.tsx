@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "AuditPulse AI by ZERAM",
   description:
-    "Multi-tenant AI call quality auditing for BPOs: Excel ingestion, STT transcription, Gemini audits, deterministic scoring, alerts and reporting.",
+    "Multi-tenant AI call quality auditing for BPOs: Excel ingestion, STT transcription, AI audits, deterministic scoring, alerts and reporting.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
