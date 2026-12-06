@@ -4,7 +4,7 @@ import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import { calls, campaigns, clients, transcriptions } from "@/db/schema";
 import { requireMenu } from "@/lib/auth";
-import { resolveFilters } from "@/lib/analytics";
+import { callReportingDate, callReportingDateRange, resolveFilters } from "@/lib/analytics";
 import { Badge, PageHeader, Pager, ScoreBadge, StatusBadge } from "@/components/ui";
 import { formatDate, formatDuration, formatCurrency } from "@/lib/format";
 import { FilterBar, TableShell, Td } from "@/components/forms";
@@ -30,8 +30,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   if (filters.status) parts.push(eq(calls.status, filters.status as never));
   if (filters.scoreMin !== null) parts.push(gte(calls.score, filters.scoreMin));
   if (filters.scoreMax !== null) parts.push(lte(calls.score, filters.scoreMax));
-  parts.push(gte(calls.callDate, new Date(`${filters.from}T00:00:00Z`)));
-  parts.push(lte(calls.callDate, new Date(`${filters.to}T23:59:59Z`)));
+  parts.push(callReportingDateRange(filters.from, filters.to));
   const where = and(...parts);
 
   const [rows, countRows, options] = await Promise.all([
@@ -67,7 +66,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
       .leftJoin(campaigns, eq(calls.campaignId, campaigns.id))
       .leftJoin(transcriptions, eq(transcriptions.callId, calls.id))
       .where(where)
-      .orderBy(desc(calls.callDate))
+      .orderBy(desc(callReportingDate), desc(calls.id))
       .limit(PAGE_SIZE)
       .offset((page - 1) * PAGE_SIZE),
     db

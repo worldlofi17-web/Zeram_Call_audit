@@ -1,4 +1,5 @@
-import { and, desc, eq, gte, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { callReportingDate, callReportingDateRange } from "@/lib/analytics";
 import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import {
@@ -55,8 +56,7 @@ function callScope(clientId: string | null, filters: ReportFilters): SQL | undef
   if (scope) parts.push(eq(calls.clientId, scope));
   if (filters.campaignId) parts.push(eq(calls.campaignId, filters.campaignId));
   if (filters.agentId) parts.push(eq(calls.agentId, filters.agentId));
-  if (filters.from) parts.push(gte(calls.callDate, new Date(filters.from)));
-  if (filters.to) parts.push(lte(calls.callDate, new Date(`${filters.to}T23:59:59Z`)));
+  parts.push(callReportingDateRange(filters.from, filters.to));
   return parts.length ? and(...parts) : undefined;
 }
 
@@ -118,10 +118,10 @@ export async function buildReport(type: ReportType, filters: ReportFilters, scop
     if (granularity) {
       const bucket =
         granularity === "day"
-          ? sql<string>`to_char(${calls.callDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
+          ? sql<string>`to_char(${callReportingDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
           : granularity === "week"
-            ? sql<string>`to_char(${calls.callDate} AT TIME ZONE 'UTC', 'IYYY-"W"IW')`
-            : sql<string>`to_char(${calls.callDate} AT TIME ZONE 'UTC', 'YYYY-MM')`;
+            ? sql<string>`to_char(${callReportingDate} AT TIME ZONE 'UTC', 'IYYY-"W"IW')`
+            : sql<string>`to_char(${callReportingDate} AT TIME ZONE 'UTC', 'YYYY-MM')`;
       const rows = await db
         .select({
           bucket,
@@ -453,7 +453,7 @@ export async function buildReport(type: ReportType, filters: ReportFilters, scop
     .innerJoin(clients, eq(calls.clientId, clients.id))
     .leftJoin(campaigns, eq(calls.campaignId, campaigns.id))
     .where(where)
-    .orderBy(desc(calls.callDate))
+    .orderBy(desc(callReportingDate))
     .limit(5000);
   sheets.push({
     name: "Call level data",
@@ -593,6 +593,13 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const supported = new Set(font.getCharacterSet().filter((code) => bold.getCharacterSet().includes(code)));
+  const pdfText = (text: string) => Array.from(text.replaceAll("→", " to "), (char) =>
+    supported.has(char.codePointAt(0)!) ? char : /\s/u.test(char) ? " " : "?",
+  ).join("");
+  const title = pdfText(dataset.title);
+  const clientName = pdfText(dataset.clientName);
+  const period = pdfText(dataset.period);
   const indigo = rgb(0.2, 0.19, 0.55);
   const ink = rgb(0.09, 0.11, 0.18);
   const muted = rgb(0.38, 0.42, 0.5);
@@ -604,7 +611,7 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
   let pageNumber = 1;
 
   const footer = () => {
-    page.drawText(`AuditPulse AI · ${dataset.title} · Page ${pageNumber}`, {
+    page.drawText(`AuditPulse AI · ${title} · Page ${pageNumber}`, {
       x: margin,
       y: 24,
       size: 8,
@@ -625,9 +632,9 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
 
   page.drawRectangle({ x: 0, y: 595 - 84, width: 842, height: 84, color: indigo });
   page.drawText("AuditPulse AI", { x: margin, y: 595 - 38, size: 20, font: bold, color: rgb(1, 1, 1) });
-  page.drawText(dataset.title, { x: margin, y: 595 - 62, size: 12, font, color: rgb(0.88, 0.89, 1) });
-  page.drawText(dataset.clientName, { x: 842 - margin - font.widthOfTextAtSize(dataset.clientName, 12), y: 595 - 38, size: 12, font: bold, color: rgb(1, 1, 1) });
-  page.drawText(dataset.period, { x: 842 - margin - font.widthOfTextAtSize(dataset.period, 9), y: 595 - 60, size: 9, font, color: rgb(0.88, 0.89, 1) });
+  page.drawText(title, { x: margin, y: 595 - 62, size: 12, font, color: rgb(0.88, 0.89, 1) });
+  page.drawText(clientName, { x: 842 - margin - font.widthOfTextAtSize(clientName, 12), y: 595 - 38, size: 12, font: bold, color: rgb(1, 1, 1) });
+  page.drawText(period, { x: 842 - margin - font.widthOfTextAtSize(period, 9), y: 595 - 60, size: 9, font, color: rgb(0.88, 0.89, 1) });
   y = 595 - 108;
 
   page.drawText("Executive KPI overview", { x: margin, y, size: 13, font: bold, color: ink });
@@ -639,14 +646,14 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
     const x = margin + col * (kpiWidth + 12);
     const boxY = y - row * 58;
     page.drawRectangle({ x, y: boxY - 44, width: kpiWidth, height: 48, color: rgb(0.96, 0.97, 0.99), borderColor: line, borderWidth: 0.5 });
-    page.drawText(String(kpi.label).slice(0, 30), { x: x + 10, y: boxY - 12, size: 8, font, color: muted });
-    page.drawText(String(kpi.value).slice(0, 20), { x: x + 10, y: boxY - 34, size: 14, font: bold, color: indigo });
+    page.drawText(pdfText(String(kpi.label)).slice(0, 30), { x: x + 10, y: boxY - 12, size: 8, font, color: muted });
+    page.drawText(pdfText(String(kpi.value)).slice(0, 20), { x: x + 10, y: boxY - 34, size: 14, font: bold, color: indigo });
   });
   y -= Math.ceil(dataset.kpis.length / 4) * 58 + 14;
 
   for (const sheet of dataset.sheets.slice(0, 4)) {
     ensureSpace(70);
-    page.drawText(sheet.name, { x: margin, y, size: 12, font: bold, color: ink });
+    page.drawText(pdfText(sheet.name), { x: margin, y, size: 12, font: bold, color: ink });
     y -= 16;
     const visible = sheet.columns.slice(0, 7);
     const widths = visible.map((c) => Math.min(140, Math.max(52, c.width * 4.6)));
@@ -654,7 +661,7 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
     page.drawRectangle({ x: margin, y: y - 16, width: widths.reduce((a, b) => a + b, 0), height: 18, color: rgb(0.93, 0.93, 0.98) });
     let x = margin;
     visible.forEach((col, i) => {
-      page.drawText(col.header.slice(0, 24), { x: x + 4, y: y - 11, size: 7.5, font: bold, color: indigo });
+      page.drawText(pdfText(col.header).slice(0, 24), { x: x + 4, y: y - 11, size: 7.5, font: bold, color: indigo });
       x += widths[i];
     });
     y -= 20;
@@ -665,7 +672,7 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
         const raw = row[col.key];
         const text = raw === null || raw === undefined ? "" : raw instanceof Date ? raw.toISOString().slice(0, 16).replace("T", " ") : String(raw);
         const maxChars = Math.floor(widths[i] / 4.2);
-        page.drawText(text.slice(0, Math.max(6, maxChars)), { x: x + 4, y: y - 10, size: 7, font, color: ink });
+        page.drawText(pdfText(text).slice(0, Math.max(6, maxChars)), { x: x + 4, y: y - 10, size: 7, font, color: ink });
         x += widths[i];
       });
       y -= 14;
@@ -693,8 +700,8 @@ export async function buildPdf(dataset: ReportDataset): Promise<Uint8Array> {
       } else lineText += `${word} `;
     }
     if (lineText) lines.push(lineText);
-    for (const l of lines) {
-      page.drawText(`• ${l}`.slice(0, 128), { x: margin, y, size: 8.5, font, color: ink });
+    for (const line of lines) {
+      page.drawText(`• ${pdfText(line)}`.slice(0, 128), { x: margin, y, size: 8.5, font, color: ink });
       y -= 12;
     }
     y -= 4;

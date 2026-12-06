@@ -4,7 +4,7 @@ import { and, desc, eq, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { audits, calls, campaigns, clients } from "@/db/schema";
 import { requireMenu } from "@/lib/auth";
-import { resolveFilters } from "@/lib/analytics";
+import { callReportingDateRange, resolveFilters } from "@/lib/analytics";
 import { Badge, LinkButton, PageHeader, Pager, ScoreBadge, StatCard, StatusBadge } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { FilterBar, TableShell, Td } from "@/components/forms";
@@ -30,8 +30,7 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
   if (auditStatus) parts.push(eq(audits.status, auditStatus as never));
   if (filters.scoreMin !== null) parts.push(gte(audits.score, filters.scoreMin));
   if (filters.scoreMax !== null) parts.push(lte(audits.score, filters.scoreMax));
-  parts.push(gte(calls.callDate, new Date(`${filters.from}T00:00:00Z`)));
-  parts.push(lte(calls.callDate, new Date(`${filters.to}T23:59:59Z`)));
+  parts.push(callReportingDateRange(filters.from, filters.to));
   const where = and(...parts);
 
   const [rows, countRows, summary, reviewCalls, options] = await Promise.all([

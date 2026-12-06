@@ -1,7 +1,7 @@
 import { wakeWorkerAfterResponse } from "@/lib/worker-trigger";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { calls, campaigns, clients, processingJobs } from "@/db/schema";
+import { audits, calls, campaigns, clients, processingJobs } from "@/db/schema";
 import { requireApiUser, tenantScope } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk, processingMessage } from "@/lib/http";
 import { cancelJobs, queueStats, retryFailedJobs, retryJobs, runWorker, setQueuePaused } from "@/lib/pipeline";
@@ -35,12 +35,15 @@ export async function GET(request: Request) {
         callId: processingJobs.callId,
         callRef: calls.ref,
         callStatus: calls.status,
+        callFailureReason: calls.failureReason,
+        auditSummary: audits.summary,
         clientName: clients.name,
         campaignName: campaigns.name,
         agentName: calls.agentName,
       })
       .from(processingJobs)
       .leftJoin(calls, eq(processingJobs.callId, calls.id))
+      .leftJoin(audits, and(eq(calls.latestAuditId, audits.id), eq(calls.id, audits.callId), eq(calls.status, "NOT_AUDITABLE")))
       .leftJoin(clients, eq(processingJobs.clientId, clients.id))
       .leftJoin(campaigns, eq(calls.campaignId, campaigns.id))
       .where(
@@ -54,8 +57,13 @@ export async function GET(request: Request) {
       .limit(150);
 
     const stats = await queueStats(scope);
-    return jsonOk({ stats, jobs: jobs.map((job) => ({
+    return jsonOk({ stats, jobs: jobs.map(({ auditSummary, callFailureReason, ...job }) => ({
       ...job,
+      outcome: job.status === "completed" && ["transcribe", "audit"].includes(job.stage)
+        ? auditSummary ?? (job.callStatus === "TRANSCRIPTION_REVIEW_REQUIRED"
+          ? processingMessage(callFailureReason, user.role === "SUPER_ADMIN") ?? "Transcription needs review before auditing."
+          : null)
+        : null,
       lastError: processingMessage(job.lastError, user.role === "SUPER_ADMIN"),
     })) });
   } catch (error) {

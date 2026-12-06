@@ -7,7 +7,7 @@ import { PageHeader, StatCard, StatusBadge, TabsNav } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { TableShell, Td } from "@/components/forms";
 import { AlertRuleBuilder } from "@/components/admin";
-import { AlertsTable } from "@/components/lists";
+import { AlertsTable, TestCriticalAlertButton } from "@/components/lists";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +59,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
     db
       .select({
         id: notificationJobs.id,
+        alertId: notificationJobs.alertId,
         recipient: notificationJobs.recipient,
         subject: notificationJobs.subject,
         status: notificationJobs.status,
@@ -79,13 +80,13 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
       .orderBy(desc(notificationJobs.createdAt))
       .limit(80),
     db.select().from(alertRules).where(scope ? eq(alertRules.clientId, scope) : undefined),
-    db.select({ id: clients.id, name: clients.name }).from(clients).where(and(isNull(clients.deletedAt), scope ? eq(clients.id, scope) : undefined)).orderBy(clients.name),
+    db.select({ id: clients.id, name: clients.name, code: clients.code, status: clients.status }).from(clients).where(and(isNull(clients.deletedAt), scope ? eq(clients.id, scope) : undefined)).orderBy(clients.name),
     db.select({ id: campaigns.id, name: campaigns.name, clientId: campaigns.clientId }).from(campaigns).where(scope ? eq(campaigns.clientId, scope) : undefined),
   ]);
 
   const notificationMap = new Map<string, { status: string; recipient: string }[]>();
   for (const n of notificationRows) {
-    const alertId = alertRows.find((a) => a.subject === n.subject)?.id;
+    const alertId = n.alertId;
     if (!alertId) continue;
     notificationMap.set(alertId, [...(notificationMap.get(alertId) || []), { status: n.status, recipient: n.recipient }]);
   }
@@ -97,7 +98,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
       <PageHeader
         title="Critical alerts"
         description="Evidence-aware notifications with de-duplication, cooldowns and human approval. Uncertain attribution produces review-required notifications, never confirmed accusations."
-        actions={<Link href="/queue" className="text-xs font-medium text-brand hover:underline">View notification jobs →</Link>}
+        actions={<><Link href="/alerts?tab=delivery" className="text-xs font-medium text-brand hover:underline">View notification delivery →</Link>{(["SUPER_ADMIN", "CLIENT_ADMIN"].includes(user.role) && clientRows.some((client) => client.code === "CL-C0A3" && client.status === "ACTIVE")) && <TestCriticalAlertButton />}</>}
       />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatCard label="Open alerts" value={s?.open ?? 0} tone="danger" sub={`${s?.critical ?? 0} critical severity`} />
@@ -146,7 +147,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
                   <Td className="max-w-[280px] truncate text-[11px]">{n.subject}</Td>
                   <Td className="text-[10.5px] text-muted">{n.callRef || "—"}</Td>
                   <Td>
-                    <StatusBadge status={n.provider === "simulated" ? "MEDIUM" : "ACTIVE"} />
+                    <StatusBadge status={n.provider === "simulated" ? "SIMULATED" : n.status} />
                     <span className="ml-1 text-[9.5px] text-muted">{n.provider || "—"}</span>
                   </Td>
                   <Td className="font-mono">{n.attempts}</Td>

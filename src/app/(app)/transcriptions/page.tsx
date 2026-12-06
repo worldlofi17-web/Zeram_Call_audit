@@ -1,10 +1,10 @@
 import { CallDeleteButton } from "@/components/call-delete-button";
 import Link from "next/link";
-import { and, desc, eq, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { calls, campaigns, clients, transcriptions } from "@/db/schema";
 import { requireMenu } from "@/lib/auth";
-import { resolveFilters } from "@/lib/analytics";
+import { callReportingDateRange, resolveFilters } from "@/lib/analytics";
 import { Badge, PageHeader, Pager, StatCard, StatusBadge } from "@/components/ui";
 import { formatDate, formatDuration } from "@/lib/format";
 import { FilterBar, TableShell, Td } from "@/components/forms";
@@ -25,8 +25,7 @@ export default async function TranscriptionsPage({ searchParams }: { searchParam
   if (scope) parts.push(eq(calls.clientId, scope));
   if (filters.campaignId) parts.push(eq(calls.campaignId, filters.campaignId));
   if (quality) parts.push(eq(transcriptions.qualityStatus, quality as never));
-  parts.push(gte(calls.callDate, new Date(`${filters.from}T00:00:00Z`)));
-  parts.push(lte(calls.callDate, new Date(`${filters.to}T23:59:59Z`)));
+  parts.push(callReportingDateRange(filters.from, filters.to));
   const where = and(...parts);
 
   const [rows, countRows, summary, options] = await Promise.all([

@@ -199,7 +199,7 @@ export function FilterBar({
               <span className="text-[10px] uppercase tracking-wide text-muted">Pipeline status</span>
               <Select value={current.status || ""} onChange={(e) => setParam("status", e.target.value)} className="h-8 text-xs">
                 <option value="">Any status</option>
-                {["QUEUED", "TRANSCRIBING", "TRANSCRIPTION_REVIEW_REQUIRED", "AUDITING", "AUDIT_REVIEW_REQUIRED", "COMPLETED", "FAILED", "CANCELLED"].map((s) => (
+                {["QUEUED", "TRANSCRIBING", "TRANSCRIPTION_REVIEW_REQUIRED", "AUDITING", "AUDIT_REVIEW_REQUIRED", "NOT_AUDITABLE", "COMPLETED", "FAILED", "CANCELLED"].map((s) => (
                   <option key={s} value={s}>
                     {s.replace(/_/g, " ")}
                   </option>

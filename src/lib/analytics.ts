@@ -12,6 +12,14 @@ import {
 } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth";
 
+export const callReportingDate = sql<Date>`COALESCE(${calls.callDate}, ${calls.createdAt})`;
+
+export function callReportingDateRange(from?: string | null, to?: string | null) {
+  const start = from ? sql.param(new Date(`${from}T00:00:00Z`), calls.callDate) : undefined;
+  const end = to ? sql.param(new Date(`${to}T23:59:59.999Z`), calls.callDate) : undefined;
+  return and(start && gte(callReportingDate, start), end && lte(callReportingDate, end));
+}
+
 export type DashboardFilters = {
   clientId: string | null;
   campaignId: string | null;
@@ -114,8 +122,7 @@ function callWhere(clientId: string | null, f: DashboardFilters): SQL | undefine
   if (f.status) parts.push(eq(calls.status, f.status as never));
   if (f.scoreMin !== null) parts.push(gte(calls.score, f.scoreMin));
   if (f.scoreMax !== null) parts.push(lte(calls.score, f.scoreMax));
-  parts.push(gte(calls.callDate, new Date(`${f.from}T00:00:00Z`)));
-  parts.push(lte(calls.callDate, new Date(`${f.to}T23:59:59Z`)));
+  parts.push(callReportingDateRange(f.from, f.to));
   return and(...parts);
 }
 
@@ -128,7 +135,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
   const totalsRowQuery = db
     .select({
       totalCalls: sql<number>`CAST(COUNT(${calls.id}) AS integer)`,
-      transcribed: sql<number>`CAST(COUNT(${calls.sttCallId}) AS integer)`,
+      transcribed: sql<number>`CAST(COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ${transcriptions} WHERE ${transcriptions.callId} = ${calls.id})) AS integer)`,
       audited: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
       notAuditable: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'NOT_AUDITABLE' THEN 1 ELSE 0 END) AS integer)`,
       pending: sql<number>`CAST(SUM(CASE WHEN ${calls.status} IN ('UPLOADED','VALIDATING','QUEUED','TRANSCRIBING','TRANSCRIPTION_COMPLETED','AUDIT_QUEUED','AUDITING') THEN 1 ELSE 0 END) AS integer)`,
@@ -155,7 +162,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
 
   const dailyQuery = db
     .select({
-      day: sql<string>`to_char(${calls.callDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
+      day: sql<string>`to_char(${callReportingDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
       calls: sql<number>`CAST(COUNT(*) AS integer)`,
       audited: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
       notAuditable: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'NOT_AUDITABLE' THEN 1 ELSE 0 END) AS integer)`,
@@ -303,7 +310,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
     .innerJoin(clients, eq(calls.clientId, clients.id))
     .leftJoin(campaigns, eq(calls.campaignId, campaigns.id))
     .where(where)
-    .orderBy(desc(calls.callDate))
+    .orderBy(desc(callReportingDate))
     .limit(8);
 
   const recentAlertsQuery = db

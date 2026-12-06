@@ -61,6 +61,9 @@ export async function sendEmail(input: { to: string; cc?: string[]; subject: str
       host: runtimeConfig.smtp.host,
       port: runtimeConfig.smtp.port,
       secure: runtimeConfig.smtp.port === 465,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
       auth: { user: runtimeConfig.smtp.username, pass: runtimeConfig.smtp.password },
     });
     const info = await transporter.sendMail({
@@ -70,6 +73,7 @@ export async function sendEmail(input: { to: string; cc?: string[]; subject: str
       subject: input.subject,
       text: input.body,
     });
+    if (!info.accepted.length) return { provider: runtimeConfig.smtp.host, delivered: false, detail: "SMTP accepted no recipients." };
     return { provider: runtimeConfig.smtp.host, delivered: true, detail: info.messageId || "sent" };
   } catch (error) {
     return { provider: runtimeConfig.smtp.host, delivered: false, detail: (error as Error).message };
@@ -317,7 +321,7 @@ export async function evaluateAndCreateAlerts(ctx: AlertContext): Promise<{ crea
 
 export async function createSimpleAlert(input: {
   clientId: string;
-  callId: string;
+  callId: string | null;
   auditId?: string | null;
   type: string;
   severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
@@ -325,84 +329,92 @@ export async function createSimpleAlert(input: {
   message: string;
   dedupe?: string;
   dedupeKey?: string;
+  testRecipient?: string;
 }) {
   const client = (await db.select().from(clients).where(eq(clients.id, input.clientId)).limit(1))[0];
   if (!client) return;
-  const dedupeKey = input.dedupeKey || `${input.dedupe || input.type}:${input.callId}`;
-  const existing = (await db.select({ id: alerts.id }).from(alerts).where(and(eq(alerts.clientId, input.clientId), eq(alerts.dedupeKey, dedupeKey))).limit(1))[0];
-  if (existing) return;
   const alertId = randomUUID();
-  await db.insert(alerts).values({
-    id: alertId,
-    clientId: input.clientId,
-    callId: input.callId,
-    type: input.type,
-    severity: input.severity,
-    subject: input.subject,
-    message: input.message,
-    status: "OPEN",
-    dedupeKey,
-  });
-  const recipients = client.criticalAlertRecipients?.length ? client.criticalAlertRecipients : client.contactEmail ? [client.contactEmail] : [];
-  if (!recipients.length) return;
-  await db.insert(notificationJobs).values(
-    recipients.map((recipient) => ({
-      id: randomUUID(),
-      alertId,
+  const dedupeKey = input.dedupeKey || `${input.dedupe || input.type}:${input.callId ?? alertId}`;
+  const recipients = input.testRecipient ? [input.testRecipient]
+    : client.criticalAlertRecipients?.length ? client.criticalAlertRecipients
+    : client.contactEmail ? [client.contactEmail] : [];
+
+  return db.transaction(async (tx) => {
+    const [alert] = await tx.insert(alerts).values({
+      id: alertId,
       clientId: input.clientId,
-      kind: "ALERT" as const,
-      recipient,
+      callId: input.callId,
+      type: input.type,
+      severity: input.severity,
       subject: input.subject,
-      body: input.message,
-      status: "PENDING" as const,
-    })),
-  );
+      message: input.message,
+      status: "OPEN",
+      dedupeKey,
+    }).onConflictDoNothing({ target: alerts.dedupeKey }).returning({ id: alerts.id });
+    if (!alert) return;
+
+    if (recipients.length) {
+      await tx.insert(notificationJobs).values(
+        [...new Set(recipients)].map((recipient) => ({
+          id: randomUUID(),
+          alertId,
+          clientId: input.clientId,
+          kind: input.testRecipient ? "TEST" as const : "ALERT" as const,
+          recipient,
+          subject: input.subject,
+          body: input.message,
+          status: "PENDING" as const,
+        })),
+      );
+    }
+    return alertId;
+  });
 }
 
-/* ------------------------------------------------------------------ */
-/* Notification dispatch + webhooks                                    */
-/* ------------------------------------------------------------------ */
-
-export async function dispatchNotifications(limit = 20, clientId: string | null = null) {
-  const pending = await db
-    .select()
+export async function dispatchNotifications(limit = 20, clientId: string | null = null, alertId?: string) {
+  const pending = await db.select({ id: notificationJobs.id })
     .from(notificationJobs)
-    .where(clientId ? and(eq(notificationJobs.status, "PENDING"), eq(notificationJobs.clientId, clientId)) : eq(notificationJobs.status, "PENDING"))
+    .where(and(
+      eq(notificationJobs.status, "PENDING"),
+      clientId ? eq(notificationJobs.clientId, clientId) : undefined,
+      alertId ? eq(notificationJobs.alertId, alertId) : undefined,
+    ))
     .orderBy(notificationJobs.createdAt)
     .limit(limit);
 
   let sent = 0;
   let failed = 0;
-  for (const job of pending) {
-    if (!job.alertId) continue;
-    const alertRow = (await db.select().from(alerts).where(eq(alerts.id, job.alertId)).limit(1))[0];
-    if (!alertRow || alertRow.status === "PENDING_APPROVAL" || alertRow.status === "RESOLVED") {
-      await db.update(notificationJobs).set({ status: "CANCELLED" }).where(eq(notificationJobs.id, job.id));
-      continue;
-    }
-    if (alertRow.status === "ACKNOWLEDGED") {
-      await db.update(notificationJobs).set({ status: "CANCELLED" }).where(eq(notificationJobs.id, job.id));
-      continue;
-    }
-    const result = await sendEmail({ to: job.recipient, cc: job.cc, subject: job.subject, body: job.body });
-    await db
-      .update(notificationJobs)
-      .set({
-        status: result.delivered ? "SENT" : "FAILED",
+  for (const candidate of pending) {
+    const status = await db.transaction(async (tx) => {
+      const [job] = await tx.select().from(notificationJobs)
+        .where(and(eq(notificationJobs.id, candidate.id), eq(notificationJobs.status, "PENDING")))
+        .for("update", { skipLocked: true });
+      if (!job?.alertId) return;
+      const [alert] = await tx.select({ status: alerts.status }).from(alerts).where(eq(alerts.id, job.alertId));
+      if (alert?.status !== "OPEN") {
+        await tx.update(notificationJobs).set({ status: "CANCELLED" }).where(eq(notificationJobs.id, job.id));
+        return;
+      }
+
+      const result = await sendEmail({ to: job.recipient, cc: job.cc, subject: job.subject, body: job.body });
+      const status = result.delivered ? "SENT" : "FAILED";
+      await tx.update(notificationJobs).set({
+        status,
         attempts: job.attempts + 1,
         lastError: result.delivered ? null : result.detail,
         provider: result.provider,
         sentAt: result.delivered ? new Date() : null,
-      })
-      .where(eq(notificationJobs.id, job.id));
-    await db.insert(notificationLogs).values({
-      notificationId: job.id,
-      provider: result.provider,
-      status: result.delivered ? "SENT" : "FAILED",
-      response: result.detail,
+      }).where(eq(notificationJobs.id, job.id));
+      await tx.insert(notificationLogs).values({
+        notificationId: job.id,
+        provider: result.provider,
+        status,
+        response: result.detail,
+      });
+      return status;
     });
-    if (result.delivered) sent += 1;
-    else failed += 1;
+    if (status === "SENT") sent += 1;
+    if (status === "FAILED") failed += 1;
   }
   return { sent, failed, processed: pending.length };
 }
@@ -412,7 +424,8 @@ export async function retryFailedNotificationJobs(ids?: string[]) {
     .select({ id: notificationJobs.id, alertId: notificationJobs.alertId })
     .from(notificationJobs)
     .where(eq(notificationJobs.status, "FAILED"));
-  const rows = ids?.length ? await db.select({ id: notificationJobs.id, alertId: notificationJobs.alertId }).from(notificationJobs).where(inArray(notificationJobs.id, ids)) : await query;
+  if (ids && !ids.length) return 0;
+  const rows = ids ? await db.select({ id: notificationJobs.id, alertId: notificationJobs.alertId }).from(notificationJobs).where(inArray(notificationJobs.id, ids)) : await query;
   if (!rows.length) return 0;
   const alertIds = rows.map((r) => r.alertId).filter((v): v is string => Boolean(v));
   if (alertIds.length) {

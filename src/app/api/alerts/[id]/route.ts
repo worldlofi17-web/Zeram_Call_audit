@@ -39,14 +39,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (body.action === "approve") {
       await db.update(alerts).set({ status: "OPEN", requiresApproval: false }).where(eq(alerts.id, id));
       await db.update(notificationJobs).set({ status: "PENDING" }).where(and(eq(notificationJobs.alertId, id), eq(notificationJobs.status, "PENDING")));
-      const result = await dispatchNotifications(10, alert.clientId);
+      const result = await dispatchNotifications(10, alert.clientId, id);
       await logActivity({ user, clientId: alert.clientId, action: "ALERT_APPROVED", entityType: "alert", entityId: id, detail: result });
       return jsonOk({ ok: true, status: "OPEN", ...result });
     }
     if (body.action === "retry-delivery") {
       const jobs = await db.select({ id: notificationJobs.id }).from(notificationJobs).where(and(eq(notificationJobs.alertId, id), eq(notificationJobs.status, "FAILED")));
       const retried = await retryFailedNotificationJobs(jobs.map((j) => j.id));
-      const result = await dispatchNotifications(10, alert.clientId);
+      const result = await dispatchNotifications(10, alert.clientId, id);
       return jsonOk({ ok: true, retried, ...result });
     }
     return jsonError("Unknown alert action", 400);

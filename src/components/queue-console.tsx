@@ -15,6 +15,7 @@ type Job = {
   maxAttempts: number;
   priority: number;
   lastError: string | null;
+  outcome: string | null;
   durationMs: number | null;
   availableAt: string;
   startedAt: string | null;
@@ -260,7 +261,7 @@ export function QueueConsole({ role, clients }: { role: string; clients: { id: s
               "Status",
               "Tries",
               "Duration",
-              "Last error",
+              "Outcome / error",
               "Updated",
               "Actions",
             ]}
@@ -295,12 +296,13 @@ export function QueueConsole({ role, clients }: { role: string; clients: { id: s
                 <Td>
                   <StatusBadge status={job.status.toUpperCase()} />
                   <span className="block text-[9px] text-muted">{STATUS_LABELS[job.status] || job.status}</span>
+                  {job.outcome && job.callStatus && <StatusBadge status={job.callStatus} />}
                 </Td>
                 <Td className="font-mono">
                   {job.attempts}/{job.maxAttempts}
                 </Td>
                 <Td className="font-mono">{job.durationMs ? `${Math.round(job.durationMs / 1000)}s` : "—"}</Td>
-                <Td className="max-w-[240px] text-[10.5px] text-danger">{job.lastError || <span className="text-muted">—</span>}</Td>
+                <Td className="max-w-[240px] text-[10.5px] text-danger">{job.lastError || (job.outcome && <span className="text-ink">{job.outcome}</span>) || <span className="text-muted">—</span>}</Td>
                 <Td className="text-[10px] text-muted">{formatDate(job.updatedAt)}</Td>
                 <Td>
                   <div className="flex items-center gap-1">
