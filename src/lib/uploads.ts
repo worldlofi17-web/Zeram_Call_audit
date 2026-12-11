@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { calls, campaigns, clients, processingJobs, uploadBatches } from "@/db/schema";
+import { activityLogs, calls, campaigns, clients, processingJobs, uploadBatches } from "@/db/schema";
 import { assertClientAccess, AuthError, requireApiMenu } from "@/lib/auth";
 import { autoMap, parseSpreadsheet, TARGET_FIELDS, validateRows } from "@/lib/excel";
 import { getWorkerSettings } from "@/lib/pipeline";
@@ -56,8 +56,16 @@ export function inspectUpload({ rows, mapping, rowNumbers }: Upload) {
     recordingUrl: row.recordingUrl,
     data: rows[index],
   });
+  const firstRowByHash = new Map<string, number>();
+  const duplicates: { rowNumber: number; duplicateOfRow: number }[] = [];
+  for (const row of validated) {
+    if (!row.valid || !row.normalized.recordingUrlHash) continue;
+    const first = firstRowByHash.get(row.normalized.recordingUrlHash);
+    if (first !== undefined) duplicates.push({ rowNumber: row.rowNumber, duplicateOfRow: first });
+    else firstRowByHash.set(row.normalized.recordingUrlHash, row.rowNumber);
+  }
   return {
-    summary: { ...summary, recordingUrls: validated.filter((row) => row.normalized.recordingUrlHash).length },
+    summary: { ...summary, recordingUrls: validated.filter((row) => row.normalized.recordingUrlHash).length, duplicates: duplicates.length },
     eligibleCalls: validated.flatMap((row) => row.valid && row.recordingUrl ? [{
       rowNumber: row.rowNumber,
       recordingUrl: row.recordingUrl,
@@ -67,6 +75,7 @@ export function inspectUpload({ rows, mapping, rowNumbers }: Upload) {
     invalidRows: validated.flatMap((row, index) =>
       !row.valid ? [reviewRow(row, index)] : [],
     ),
+    duplicates,
   };
 }
 
@@ -111,7 +120,48 @@ export async function commitUpload(upload: Upload) {
     )).for("share");
     if (!campaign) throw new AuthError("Select an active campaign for this client.", 422);
 
-    const imported = selected.length;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('auditpulse-upload'), hashtext(${clientId}))`);
+    if (key) {
+      const [previous] = await tx.select().from(uploadBatches).where(and(
+        eq(uploadBatches.clientId, clientId), eq(uploadBatches.idempotencyKey, key),
+      ));
+      if (previous) return {
+        imported: previous.importedRows,
+        duplicateRows: previous.duplicateRows,
+        summary: { total: previous.totalRows, valid: previous.totalRows - previous.invalidRows, invalid: previous.invalidRows },
+        batchId: previous.id,
+        campaignId: previous.campaignId,
+        replayed: true,
+      };
+    }
+
+    const seenHashes = new Set<string>();
+    const dedupedWithinFile = selected.filter((row) => {
+      const hash = row.normalized.recordingUrlHash;
+      if (!hash) return true;
+      if (seenHashes.has(hash)) return false;
+      seenHashes.add(hash);
+      return true;
+    });
+    const hashes = [...new Set(dedupedWithinFile.map((row) => row.normalized.recordingUrlHash).filter((value): value is string => Boolean(value)))];
+    const existingHashes = new Set<string>();
+    for (let offset = 0; offset < hashes.length; offset += 400) {
+      const chunk = hashes.slice(offset, offset + 400);
+      const rows = await tx
+        .select({ recordingUrlHash: calls.recordingUrlHash })
+        .from(calls)
+        .where(and(eq(calls.clientId, clientId), inArray(calls.recordingUrlHash, chunk)));
+      for (const row of rows) if (row.recordingUrlHash) existingHashes.add(row.recordingUrlHash);
+    }
+    const fresh = dedupedWithinFile.filter((row) =>
+      !(row.normalized.recordingUrlHash && existingHashes.has(row.normalized.recordingUrlHash)),
+    );
+    const imported = fresh.length;
+    const duplicateRows = selected.length - imported;
+    if (!imported) {
+      return { imported: 0, duplicateRows, summary, batchId: null, campaignId: campaign.id, replayed: false };
+    }
+
     const [batch] = await tx.insert(uploadBatches).values({
       clientId,
       campaignId: campaign.id,
@@ -121,24 +171,16 @@ export async function commitUpload(upload: Upload) {
       totalRows: summary.total,
       invalidRows: summary.invalid,
       importedRows: imported,
+      duplicateRows,
       mapping,
       errors: validated.filter((row) => !row.valid).map((row) => ({ rowNumber: row.rowNumber, issues: row.errors })),
       createdBy: user.id,
     }).onConflictDoNothing({ target: [uploadBatches.clientId, uploadBatches.idempotencyKey] })
       .returning({ id: uploadBatches.id });
-    if (!batch && key) {
-      const [previous] = await tx.select().from(uploadBatches).where(and(
-        eq(uploadBatches.clientId, clientId), eq(uploadBatches.idempotencyKey, key),
-      ));
-      if (previous) return {
-        imported: previous.importedRows,
-        summary: { total: previous.totalRows, valid: previous.totalRows - previous.invalidRows, invalid: previous.invalidRows },
-      };
-    }
     if (!batch) throw new Error("Could not create upload batch");
 
     for (let offset = 0; offset < imported; offset += 500) {
-      const chunk = selected.slice(offset, offset + 500);
+      const chunk = fresh.slice(offset, offset + 500);
       const records = chunk.map((row) => {
         const { campaignName, ...fields } = row.normalized;
         return {
@@ -164,6 +206,15 @@ export async function commitUpload(upload: Upload) {
         maxAttempts: settings.maxRetries,
       })));
     }
-    return { imported, summary };
+    await tx.insert(activityLogs).values({
+      userId: user.id,
+      clientId,
+      actorName: user.name,
+      action: "UPLOAD_IMPORTED",
+      entityType: "upload_batch",
+      entityId: batch.id,
+      detail: { fileName: file.name, campaignId: campaign.id, imported, duplicates: duplicateRows, invalid: summary.invalid, total: summary.total },
+    });
+    return { imported, duplicateRows, summary, batchId: batch.id, campaignId: campaign.id, replayed: false };
   });
 }

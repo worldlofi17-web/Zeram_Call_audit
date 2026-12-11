@@ -70,12 +70,16 @@ export function FilterBar({
   showScore,
   showSeverity,
   showStatus = true,
+  showClient = true,
+  showTeams = true,
   compact,
 }: {
   options: FilterOptions;
   showScore?: boolean;
   showSeverity?: boolean;
   showStatus?: boolean;
+  showClient?: boolean;
+  showTeams?: boolean;
   compact?: boolean;
 }) {
   const router = useRouter();
@@ -131,7 +135,7 @@ export function FilterBar({
       </div>
       {open ? (
         <div className="grid grid-cols-2 gap-2 border-t border-line px-3 py-3 sm:grid-cols-3 lg:grid-cols-6">
-          <label className="space-y-1">
+          {showClient && <label className="space-y-1">
             <span className="text-[10px] uppercase tracking-wide text-muted">Client</span>
             <Select value={current.clientId || ""} onChange={(e) => setParam("clientId", e.target.value)} className="h-8 text-xs">
               <option value="">All clients</option>
@@ -141,7 +145,7 @@ export function FilterBar({
                 </option>
               ))}
             </Select>
-          </label>
+          </label>}
           <label className="space-y-1">
             <span className="text-[10px] uppercase tracking-wide text-muted">Campaign</span>
             <Select value={current.campaignId || ""} onChange={(e) => setParam("campaignId", e.target.value)} className="h-8 text-xs">
@@ -168,6 +172,7 @@ export function FilterBar({
                 ))}
             </Select>
           </label>
+          {showTeams && <>
           <label className="space-y-1">
             <span className="text-[10px] uppercase tracking-wide text-muted">Supervisor</span>
             <Select value={current.supervisor || ""} onChange={(e) => setParam("supervisor", e.target.value)} className="h-8 text-xs">
@@ -194,6 +199,7 @@ export function FilterBar({
                 ))}
             </Select>
           </label>
+          </>}
           {showStatus ? (
             <label className="space-y-1">
               <span className="text-[10px] uppercase tracking-wide text-muted">Pipeline status</span>

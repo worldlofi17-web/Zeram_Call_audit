@@ -30,8 +30,8 @@ export default async function QueuePage() {
       />
       <QueueConsole role={user.role} clients={clientRows} />
       <p className="mt-3 text-[11px] text-muted">
-        Processing runs automatically through the worker window started with <code className="font-mono">start.bat</code>. Keep that terminal window open. You can also open
-        this page and tick “Auto-process while this page is open”, or use “Run worker now”. Completed calls show a popup and appear under All Calls / Transcriptions.
+        Processing runs automatically through the background worker. You can also open this page and tick “Auto-process while this page is open”, or use “Run worker now”.
+        Completed calls show a popup and appear under All Calls / Transcriptions.
       </p>
     </div>
   );

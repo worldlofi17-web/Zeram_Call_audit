@@ -2,6 +2,7 @@ import { wakeWorkerAfterResponse } from "@/lib/worker-trigger";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  activityLogs,
   auditParameterResults,
   auditParameters,
   audits,
@@ -14,6 +15,7 @@ import {
 } from "@/db/schema";
 import { assertClientAccess, logActivity, requireApiUser } from "@/lib/auth";
 import { getWalletInfo } from "@/lib/billing";
+import { markCoachingSourceChanged, syncCoaching } from "@/lib/coaching";
 import { handleApiError, jsonError, jsonOk } from "@/lib/http";
 import { cancelJobs, enqueueJob, markCallNotAuditable } from "@/lib/pipeline";
 import { computeScore, DEFAULT_BANDS, scoreBand, type AudioMetrics, type ScoreBands } from "@/lib/audit-engine";
@@ -103,104 +105,115 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     if (body.action === "manual-review" || body.action === "confirm-review") {
-      const reason = (body.reason || "").trim();
-      if (reason.length < 10) return jsonError("A reason of at least 10 characters is required for manual review", 422);
-      if (!call.latestAuditId) return jsonError("This call has no AI audit to review yet", 422);
-      const audit = (await db.select().from(audits).where(eq(audits.id, call.latestAuditId)).limit(1))[0];
-      if (!audit) return jsonError("Audit record not found", 404);
-      const results = await db.select().from(auditParameterResults).where(eq(auditParameterResults.auditId, audit.id));
-      const parameterRows = await db.select().from(auditParameters).where(eq(auditParameters.clientId, call.clientId));
-      const paramByCode = new Map(parameterRows.map((p) => [p.code, p]));
+      const selectedAuditId = call.latestAuditId;
+      return db.transaction(async (tx) => {
+        const [call] = await tx.select().from(calls).where(eq(calls.id, id)).for("no key update");
+        if (!call) return jsonError("Call not found", 404);
+        assertClientAccess(user, call.clientId);
+        if (call.latestAuditId !== selectedAuditId) return jsonError("The audit changed. Refresh and try again.", 409);
+        const reason = (body.reason || "").trim();
+        if (reason.length < 10) return jsonError("A reason of at least 10 characters is required for manual review", 422);
+        if (!call.latestAuditId) return jsonError("This call has no AI audit to review yet", 422);
+        const audit = (await tx.select().from(audits).where(eq(audits.id, call.latestAuditId)).limit(1))[0];
+        if (!audit || audit.clientId !== call.clientId || audit.callId !== id) return jsonError("Audit record not found", 404);
+        if (!["COMPLETED", "AUDIT_REVIEW_REQUIRED"].includes(call.status)) return jsonError("Wait for the audit to finish processing.", 409);
+        if (body.finalScore !== undefined && !Number.isFinite(body.finalScore)) return jsonError("Enter a valid score.", 422);
+        if (body.decision && !["APPROVED", "OVERRIDDEN", "FLAGGED"].includes(body.decision)) return jsonError("Choose a valid review decision.", 422);
+        const results = await tx.select().from(auditParameterResults).where(eq(auditParameterResults.auditId, audit.id));
+        const parameterRows = await tx.select().from(auditParameters).where(eq(auditParameters.clientId, call.clientId));
+        const paramByCode = new Map(parameterRows.map((p) => [p.code, p]));
 
-      const overrides = body.overrides || [];
-      for (const override of overrides) {
-        const target = results.find((r) => r.parameterCode === override.parameterCode);
-        if (!target) continue;
-        const config = paramByCode.get(override.parameterCode);
-        const maxScore = config?.maxScore ?? target.maxScore;
-        const earned = override.status === "PASS" ? maxScore : Math.max(0, Math.min(maxScore, Number(override.earnedScore ?? target.earnedScore)));
-        await db
-          .update(auditParameterResults)
+        const overrides = body.overrides || [];
+        for (const override of overrides) {
+          const target = results.find((r) => r.parameterCode === override.parameterCode);
+          if (!target) continue;
+          const config = paramByCode.get(override.parameterCode);
+          const maxScore = config?.maxScore ?? target.maxScore;
+          const earned = override.status === "PASS" ? maxScore : Math.max(0, Math.min(maxScore, Number(override.earnedScore ?? target.earnedScore)));
+          await tx
+            .update(auditParameterResults)
+            .set({
+              status: override.status as any["status"],
+              earnedScore: earned,
+              reason: `${target.reason || ""}\n\n[Manual override by ${user.name}] ${override.note || reason}`.trim(),
+              source: "MANUAL",
+              needsReview: false,
+            })
+            .where(eq(auditParameterResults.id, target.id));
+        }
+
+        const updated = await tx.select().from(auditParameterResults).where(eq(auditParameterResults.auditId, audit.id));
+        const client = (await tx.select().from(clients).where(eq(clients.id, call.clientId)).limit(1))[0];
+        const campaign = call.campaignId ? (await tx.select().from(campaigns).where(eq(campaigns.id, call.campaignId)).limit(1))[0] : null;
+        const passingScore = campaign?.passingScore ?? client?.passingScore ?? 80;
+        const bands = (client?.scoreBands as ScoreBands) || DEFAULT_BANDS;
+        const recalculated = computeScore(
+          updated.map((r) => {
+            const config = paramByCode.get(r.parameterCode);
+            return {
+              parameterCode: r.parameterCode,
+              parameterName: r.parameterName,
+              category: r.category || "General",
+              status: r.status,
+              earnedScore: r.earnedScore,
+              maxScore: r.maxScore,
+              weight: config?.weight ?? r.weight,
+              weightedEarned: 0,
+              isCritical: config?.criticalViolation ?? r.isCritical,
+              mandatory: config?.mandatory ?? false,
+              needsReview: r.needsReview,
+              confidence: r.confidence ?? 0.5,
+            };
+          }),
+          passingScore,
+          bands,
+          resolveAuditEligibility(client, campaign).minAuditCoveragePercent,
+        );
+        const finalScore = body.finalScore !== undefined ? Math.max(0, Math.min(100, Number(body.finalScore))) : recalculated.score;
+        const decision = body.decision || (overrides.length ? "OVERRIDDEN" : "APPROVED");
+
+        await tx.insert(manualAuditReviews).values({
+          callId: call.id,
+          auditId: audit.id,
+          reviewerId: user.id,
+          reviewerName: user.name,
+          decision,
+          finalScore: finalScore ?? null,
+          band: scoreBand(finalScore ?? null, bands),
+          reason,
+          overrides,
+        });
+        await tx
+          .update(audits)
           .set({
-            status: override.status as any["status"],
-            earnedScore: earned,
-            reason: `${target.reason || ""}\n\n[Manual override by ${user.name}] ${override.note || reason}`.trim(),
-            source: "MANUAL",
-            needsReview: false,
+            status: decision === "APPROVED" ? "COMPLETED" : "OVERRIDDEN",
+            needsHumanReview: decision === "FLAGGED",
+            score: finalScore,
+            band: scoreBand(finalScore ?? null, bands),
+            warnings: [...(audit.warnings || []), `Manual review by ${user.name}: ${reason}`],
           })
-          .where(eq(auditParameterResults.id, target.id));
-      }
-
-      const updated = await db.select().from(auditParameterResults).where(eq(auditParameterResults.auditId, audit.id));
-      const client = (await db.select().from(clients).where(eq(clients.id, call.clientId)).limit(1))[0];
-      const campaign = call.campaignId ? (await db.select().from(campaigns).where(eq(campaigns.id, call.campaignId)).limit(1))[0] : null;
-      const passingScore = campaign?.passingScore ?? client?.passingScore ?? 80;
-      const bands = (client?.scoreBands as ScoreBands) || DEFAULT_BANDS;
-      const recalculated = computeScore(
-        updated.map((r) => {
-          const config = paramByCode.get(r.parameterCode);
-          return {
-            parameterCode: r.parameterCode,
-            parameterName: r.parameterName,
-            category: r.category || "General",
-            status: r.status,
-            earnedScore: r.earnedScore,
-            maxScore: r.maxScore,
-            weight: config?.weight ?? r.weight,
-            weightedEarned: 0,
-            isCritical: config?.criticalViolation ?? r.isCritical,
-            mandatory: config?.mandatory ?? false,
-            needsReview: r.needsReview,
-            confidence: r.confidence ?? 0.5,
-          };
-        }),
-        passingScore,
-        bands,
-        resolveAuditEligibility(client, campaign).minAuditCoveragePercent,
-      );
-      const finalScore = body.finalScore !== undefined ? Math.max(0, Math.min(100, Number(body.finalScore))) : recalculated.score;
-      const decision = body.decision || (overrides.length ? "OVERRIDDEN" : "APPROVED");
-
-      await db.insert(manualAuditReviews).values({
-        callId: call.id,
-        auditId: audit.id,
-        reviewerId: user.id,
-        reviewerName: user.name,
-        decision,
-        finalScore: finalScore ?? null,
-        band: scoreBand(finalScore ?? null, bands),
-        reason,
-        overrides,
+          .where(eq(audits.id, audit.id));
+        await tx
+          .update(calls)
+          .set({
+            score: finalScore,
+            band: scoreBand(finalScore ?? null, bands),
+            status: decision === "FLAGGED" ? "AUDIT_REVIEW_REQUIRED" : "COMPLETED",
+            needsReview: decision === "FLAGGED",
+            updatedAt: new Date(),
+          })
+          .where(eq(calls.id, id));
+        if (decision !== "FLAGGED") {
+          if (finalScore === null) await markCoachingSourceChanged(tx, user, { callId: id, clientId: call.clientId, auditId: audit.id, score: null });
+          else await syncCoaching(tx, user, id, call.clientId);
+        }
+        await tx.insert(activityLogs).values({
+          userId: user.id, actorName: user.name, clientId: call.clientId,
+          action: "MANUAL_AUDIT_REVIEW", entityType: "call", entityId: id,
+          detail: { decision, reason, overrides: overrides.length, previousScore: audit.score, finalScore },
+        });
+        return jsonOk({ ok: true, finalScore, band: scoreBand(finalScore ?? null, bands), coverage: recalculated.coverage, decision });
       });
-      await db
-        .update(audits)
-        .set({
-          status: decision === "APPROVED" ? "COMPLETED" : "OVERRIDDEN",
-          needsHumanReview: decision === "FLAGGED",
-          score: finalScore,
-          band: scoreBand(finalScore ?? null, bands),
-          warnings: [...(audit.warnings || []), `Manual review by ${user.name}: ${reason}`],
-        })
-        .where(eq(audits.id, audit.id));
-      await db
-        .update(calls)
-        .set({
-          score: finalScore,
-          band: scoreBand(finalScore ?? null, bands),
-          status: decision === "FLAGGED" ? "AUDIT_REVIEW_REQUIRED" : "COMPLETED",
-          needsReview: decision === "FLAGGED",
-          updatedAt: new Date(),
-        })
-        .where(eq(calls.id, id));
-      await logActivity({
-        user,
-        clientId: call.clientId,
-        action: "MANUAL_AUDIT_REVIEW",
-        entityType: "call",
-        entityId: id,
-        detail: { decision, reason, overrides: overrides.length, previousScore: audit.score, finalScore },
-      });
-      return jsonOk({ ok: true, finalScore, band: scoreBand(finalScore ?? null, bands), coverage: recalculated.coverage, decision });
     }
 
     return jsonError("Unknown call action", 400);

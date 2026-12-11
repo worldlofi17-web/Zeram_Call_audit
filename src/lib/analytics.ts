@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  agents,
   alerts,
   auditParameterResults,
   audits,
@@ -112,11 +113,17 @@ export function scopeClientId(user: SessionUser, filters: DashboardFilters): str
   return filters.clientId;
 }
 
-function callWhere(clientId: string | null, f: DashboardFilters): SQL | undefined {
+export function callWhere(clientId: string | null, f: DashboardFilters): SQL | undefined {
   const parts: (SQL | undefined)[] = [isNull(clients.deletedAt)];
   if (clientId) parts.push(eq(calls.clientId, clientId));
   if (f.campaignId) parts.push(eq(calls.campaignId, f.campaignId));
-  if (f.agentId) parts.push(eq(calls.agentId, f.agentId));
+  if (f.agentId) {
+    parts.push(or(eq(calls.agentId, f.agentId), sql`exists (
+      select 1 from ${agents} where ${agents.clientId} = ${calls.clientId}
+        and ((${agents.id} = ${f.agentId} and ${agents.externalId} = ${calls.agentId})
+          or (${agents.externalId} = ${f.agentId} and ${agents.id} = ${calls.agentId}))
+    )`));
+  }
   if (f.supervisor) parts.push(eq(calls.supervisor, f.supervisor));
   if (f.team) parts.push(eq(calls.team, f.team));
   if (f.status) parts.push(eq(calls.status, f.status as never));
@@ -142,6 +149,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
       failed: sql<number>`CAST(SUM(CASE WHEN ${calls.status} = 'FAILED' THEN 1 ELSE 0 END) AS integer)`,
       avgScore: sql<number>`CAST(COALESCE(AVG(${calls.score}), 0) AS double precision)`,
       scoredCalls: sql<number>`CAST(COUNT(${calls.score}) AS integer)`,
+      auditProcessed: sql<number>`CAST(COUNT(*) FILTER (WHERE ${calls.latestAuditId} IS NOT NULL AND ${calls.status} <> 'NOT_AUDITABLE') AS integer)`,
       passed: sql<number>`CAST(SUM(CASE WHEN ${calls.score} >= COALESCE(${calls.passingScore}, 80) THEN 1 ELSE 0 END) AS integer)`,
       criticalViolations: sql<number>`CAST(COALESCE(SUM(${calls.criticalViolations}), 0) AS integer)`,
       needsReview: sql<number>`CAST(SUM(CASE WHEN ${calls.needsReview} THEN 1 ELSE 0 END) AS integer)`,
@@ -344,9 +352,11 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
       .where(and(eq(campaigns.status, "ACTIVE"), clientId ? eq(campaigns.clientId, clientId) : undefined))
       .orderBy(campaigns.name),
     agents: db
-      .selectDistinct({ id: calls.agentId, name: calls.agentName })
+      .select({ id: calls.agentId, name: sql<string>`coalesce(max(${calls.agentName}), ${calls.agentId})` })
       .from(calls)
-      .where(and(clientId ? eq(calls.clientId, clientId) : undefined, or(isNull(calls.agentId), sql`${calls.agentId} is not null`)))
+      .where(and(clientId ? eq(calls.clientId, clientId) : undefined, sql`${calls.agentId} is not null`))
+      .groupBy(calls.agentId)
+      .orderBy(sql`coalesce(max(${calls.agentName}), ${calls.agentId})`)
       .limit(200),
     supervisors: db
       .selectDistinct({ name: calls.supervisor })
@@ -400,6 +410,7 @@ export async function getDashboardData(user: SessionUser, filters: DashboardFilt
       totalCalls: totalsRow?.totalCalls ?? 0,
       transcribed: totalsRow?.transcribed ?? 0,
       audited: totalsRow?.audited ?? 0,
+      auditProcessed: totalsRow?.auditProcessed ?? 0,
       notAuditable: totalsRow?.notAuditable ?? 0,
       pending: totalsRow?.pending ?? 0,
       failed: totalsRow?.failed ?? 0,

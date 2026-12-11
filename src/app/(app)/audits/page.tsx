@@ -71,6 +71,8 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
     db
       .select({
         audited: sql<number>`CAST(COUNT(*) AS integer)`,
+        processed: sql<number>`CAST(COUNT(*) FILTER (WHERE ${audits.status} <> 'NOT_AUDITABLE') AS integer)`,
+        scored: sql<number>`CAST(COUNT(${audits.score}) AS integer)`,
         avgScore: sql<number>`CAST(COALESCE(AVG(${audits.score}), 0) AS double precision)`,
         passed: sql<number>`CAST(SUM(CASE WHEN ${audits.score} >= COALESCE(${audits.passingScore}, 80) THEN 1 ELSE 0 END) AS integer)`,
         review: sql<number>`CAST(SUM(CASE WHEN ${calls.needsReview} THEN 1 ELSE 0 END) AS integer)`,
@@ -115,11 +117,12 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
         title="Audit results"
         description="Latest audit per call. Scores are computed by the deterministic engine; AI output is validated before persistence."
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatCard label="Calls audited" value={stats?.audited ?? 0} />
-        <StatCard label="Average score" value={stats?.avgScore ? Math.round(stats.avgScore * 10) / 10 : "—"} tone="brand" />
-        <StatCard label="Pass rate" value={`${stats?.audited ? Math.round(((stats.passed || 0) / stats.audited) * 1000) / 10 : 0}%`} tone="success" />
-        <StatCard label="Needs review" value={stats?.review ?? 0} tone="warn" />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <StatCard label="Audits processed" value={stats?.processed ?? 0} sub="AI audit completed" />
+        <StatCard label="Scored" value={stats?.scored ?? 0} sub="Final score published" tone="brand" />
+        <StatCard label="Needs review" value={stats?.review ?? 0} sub="Human decision required" tone="warn" />
+        <StatCard label="Average score" value={stats?.avgScore ? Math.round(stats.avgScore * 10) / 10 : "—"} sub="Scored calls only" tone="brand" />
+        <StatCard label="Pass rate" value={`${stats?.scored ? Math.round(((stats.passed || 0) / stats.scored) * 1000) / 10 : 0}%`} sub="Of scored calls" tone="success" />
         <StatCard label="Critical findings" value={stats?.critical ?? 0} tone="danger" />
       </div>
       <FilterBar options={{ clients: clientOpts, campaigns: campaignOpts, agents: agentOpts, supervisors: supervisorOpts, teams: teamOpts }} showScore />

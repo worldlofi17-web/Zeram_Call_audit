@@ -31,8 +31,8 @@ export function TestCriticalAlertButton() {
     setSending(true);
     try {
       const result = await api<{ recipient: string; status: string; simulated: boolean }>("/api/alerts/test", { method: "POST" });
-      if (result.simulated) toast.error("SMTP is in simulation mode", "No email was sent to the Test inbox.");
-      else if (result.status === "SENT") toast.success("SMTP accepted the test email", result.recipient);
+      if (result.simulated) toast.error("Simulation mode — no email sent", "No SMTP provider is configured. The job is recorded as SIMULATED in Notification delivery.");
+      else if (result.status === "SENT") toast.success("SMTP accepted the test email", `${result.recipient} · acceptance is not a delivery receipt.`);
       else if (result.status === "PENDING") toast.success("Test email queued", "Check Notification delivery for the result.");
       else toast.error("Test email was not sent", "Check Notification delivery for the reason.");
       router.push("/alerts?tab=delivery");
@@ -44,7 +44,7 @@ export function TestCriticalAlertButton() {
     }
   }
 
-  return <Button size="sm" variant="outline" loading={sending} onClick={sendTest}>Send Test client critical alert</Button>;
+  return <Button size="sm" variant="outline" loading={sending} onClick={sendTest}>Send critical alert test</Button>;
 }
 
 export function AlertsTable({ alerts, canAct }: { alerts: AlertRow[]; canAct: boolean }) {

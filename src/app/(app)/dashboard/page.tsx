@@ -1,18 +1,13 @@
 import Link from "next/link";
 import {
   AlertTriangle,
-  AudioLines,
   BarChart3,
-  Building2,
   CheckCircle2,
-  Clock,
   Gauge,
-  ListChecks,
-  PhoneCall,
-  ShieldAlert,
-  Timer,
   Users,
 } from "lucide-react";
+import { canAccessMenu } from "@/lib/navigation";
+import { qaOverview, type Metric } from "@/lib/qa-overview";
 import { requireMenu } from "@/lib/auth";
 import { getDashboardData, resolveFilters } from "@/lib/analytics";
 import { FilterBar } from "@/components/forms";
@@ -25,16 +20,30 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireMenu("dashboard");
-  const filters = resolveFilters(await searchParams);
-  const data = await getDashboardData(user, filters);
+  const query = await searchParams;
+  const filters = resolveFilters(query);
+  const metric = query.metric === "audited" || query.metric === "scored" || query.metric === "pending" ? query.metric : null;
+  const canCoach = canAccessMenu(user.role, user.menuAccess, "coaching");
+  const [data, qa] = await Promise.all([getDashboardData(user, filters), qaOverview(user, filters, metric, canCoach)]);
+  const metricLink = (value: Metric) => {
+    const params = new URLSearchParams();
+    for (const [key, entry] of Object.entries(query)) if (typeof entry === "string") params.set(key, entry);
+    params.set("metric", value);
+    return `/dashboard?${params}#qa-detail`;
+  };
   const { kpis, charts, filters: activeFilters } = data;
   const options = data.filterOptions;
+
+  const coachingFilters = new URLSearchParams({ from: filters.from, to: filters.to });
+  for (const key of ["campaignId", "agentId", "clientId"] as const) {
+    if (filters[key]) coachingFilters.set(key, filters[key]);
+  }
 
   return (
     <div className="animate-fade">
       <PageHeader
         title="Quality overview"
-        description={`Live operational intelligence for ${user.role === "SUPER_ADMIN" ? "all client tenants" : user.clientName || "your organisation"} · ${activeFilters.label} · every metric is computed from call records.`}
+        description={`${user.role === "SUPER_ADMIN" ? "All client tenants" : user.clientName || "Your organisation"} · ${activeFilters.label}`}
         actions={
           <>
             <LinkButton href="/upload" size="sm" variant="secondary">Upload calls</LinkButton>
@@ -43,7 +52,35 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         }
       />
 
-      <FilterBar options={options} showScore />
+      <FilterBar options={options} showClient={user.role === "SUPER_ADMIN"} showTeams={false} showStatus={false} />
+
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Audited calls" value={formatNumber(qa.totals.audited)} icon={<BarChart3 className="h-4 w-4" />} tone="success" href={metricLink("audited")} />
+        <StatCard label="Average final QA score" value={qa.totals.avg === null ? "No final scores" : formatNumber(qa.totals.avg, 1)}
+          sub={`${formatNumber(qa.totals.scored)} scored calls`} icon={<Gauge className="h-4 w-4" />} tone="brand" href={metricLink("scored")} />
+        <StatCard label="Human review pending" value={formatNumber(qa.totals.pending)} icon={<AlertTriangle className="h-4 w-4" />} tone="warn" href={metricLink("pending")} />
+        <StatCard label="Open coaching" value={canCoach ? formatNumber(qa.totals.open) : "Restricted"} icon={<Users className="h-4 w-4" />} tone="info" href={canCoach ? `/coaching?${coachingFilters}` : undefined} />
+      </div>
+
+      {metric && <section id="qa-detail" className="mb-4"><Card>
+        <CardHeader title={metric === "scored" ? "Final scores" : metric === "pending" ? "Human review pending" : "Audited calls"} subtitle="Latest 25 matching calls" />
+        {qa.detail.length === 0 ? <EmptyState title="No matching calls" /> : <TableShell head={["Call", "Status", "Final score"]}>
+          {qa.detail.map((call) => <tr key={call.id}><Td><Link className="text-brand hover:underline" href={`/calls/${call.id}`}>{call.ref}</Link></Td>
+            <Td><StatusBadge status={call.status} /></Td><Td><ScoreBadge score={call.status === "COMPLETED" ? call.score : null} /></Td></tr>)}
+        </TableShell>}
+      </Card></section>}
+
+      <Card className="mb-4">
+        <CardHeader title="Agent QA" subtitle="Calls linked to the agent roster in this date range" />
+        {qa.roster.length === 0 ? <EmptyState title="No linked agent calls in this range" /> :
+          <TableShell head={["Agent", "Finalized audits", "Average final score", "Most-missed criterion", "Open coaching", "Next due"]}>
+            {qa.roster.map((row) => <tr key={row.id}>
+              <Td><span className="font-medium">{row.agent}</span>{user.role === "SUPER_ADMIN" && <span className="block text-muted">{row.client}</span>}</Td>
+              <Td>{row.finalized}</Td><Td>{row.avg === null ? "No final scores" : `${formatNumber(row.avg, 1)} · ${row.scored} scored`}</Td>
+              <Td>{row.missed ?? "—"}</Td><Td>{canCoach ? row.open : "—"}</Td><Td>{row.due ?? "—"}</Td>
+            </tr>)}
+          </TableShell>}
+      </Card>
 
       {kpis.totalCalls === 0 ? (
         <Card className="mb-4 border-brand/30 bg-brand-soft/30">
@@ -71,23 +108,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </Card>
       ) : null}
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
-        <StatCard label="Total clients" value={formatNumber(kpis.totalClients)} sub={`${kpis.activeClients} active tenants`} icon={<Building2 className="h-4 w-4" />} tone="brand" href="/clients" />
-        <StatCard label="Calls uploaded" value={formatNumber(kpis.totalCalls)} sub={`${formatNumber(kpis.pending)} pending in pipeline`} icon={<PhoneCall className="h-4 w-4" />} tone="info" href="/calls" />
-        <StatCard label="Transcribed" value={formatNumber(kpis.transcribed)} sub={`${formatNumber(kpis.audioHours)} audio hours`} icon={<AudioLines className="h-4 w-4" />} tone="info" href="/transcriptions" />
-        <StatCard label="Audited" value={formatNumber(kpis.audited)} sub={`${kpis.passRate}% pass rate`} icon={<ClipboardIcon />} tone="success" href="/audits" />
-        <StatCard label="Not auditable" value={formatNumber(kpis.notAuditable)} sub="Short/incomplete; audit skipped" icon={<ShieldAlert className="h-4 w-4" />} tone="warn" href="/calls?status=NOT_AUDITABLE" />
-        <StatCard label="Average QA score" value={kpis.avgScore ? `${kpis.avgScore}` : "—"} sub="Deterministic weighted score" icon={<Gauge className="h-4 w-4" />} tone="brand" />
-        <StatCard label="Critical violations" value={formatNumber(kpis.criticalViolations)} sub="Evidence-backed findings" icon={<ShieldAlert className="h-4 w-4" />} tone="danger" href="/alerts" />
-        <StatCard label="Calls needing review" value={formatNumber(kpis.needsReview)} sub="Human decision required" icon={<AlertTriangle className="h-4 w-4" />} tone="warn" href="/audits?status=AUDIT_REVIEW_REQUIRED" />
-        <StatCard label="Failed calls" value={formatNumber(kpis.failed)} sub={`${kpis.successRate}% pipeline success`} icon={<AlertTriangle className="h-4 w-4" />} tone="danger" href="/queue" />
-        <StatCard label="Pending calls" value={formatNumber(kpis.pending)} sub="Queued, transcribing or auditing" icon={<Clock className="h-4 w-4" />} tone="info" href="/queue" />
-        <StatCard label="Audio hours" value={formatNumber(kpis.audioHours, 1)} sub="Recorded conversation volume" icon={<Timer className="h-4 w-4" />} tone="neutral" />
-        <StatCard label="Avg processing time" value={`${kpis.avgProcessingSeconds}s`} sub="Audit turnaround (audits only)" icon={<Timer className="h-4 w-4" />} tone="neutral" />
-        <StatCard label="Active criteria" value={formatNumber(charts.topFailedParameters.length)} sub="Parameters with findings" icon={<ListChecks className="h-4 w-4" />} tone="brand" href="/parameters" />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-3">
+      <details className="mb-4 rounded-xl border border-line bg-surface p-4">
+      <summary className="cursor-pointer font-medium text-ink">QA trends</summary>
+      <div className="mt-4 grid gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader title="Daily call volume" subtitle="Ingested calls, audited calls and failed processing" action={<Badge tone="brand">{activeFilters.label}</Badge>} />
           <div className="h-64 p-3">
@@ -161,6 +184,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </Card>
       </div>
 
+      </details>
       <div className="mt-4 grid gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader
@@ -232,7 +256,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               </div>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1 text-muted"><Users className="h-3.5 w-3.5" /> Audited calls</span>
-                <span className="font-semibold text-ink">{formatNumber(kpis.audited)}</span>
+                <span className="font-semibold text-ink">{formatNumber(qa.totals.audited)}</span>
               </div>
               <div className="mt-2 space-y-1">
                 {charts.statuses.slice(0, 7).map((s) => (
@@ -252,8 +276,4 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
     </div>
   );
-}
-
-function ClipboardIcon() {
-  return <BarChart3 className="h-4 w-4" />;
 }

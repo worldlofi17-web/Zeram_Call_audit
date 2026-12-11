@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clients, generatedReports } from "@/db/schema";
-import { requireApiUser, logActivity } from "@/lib/auth";
+import { requireApiMenu, logActivity } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk } from "@/lib/http";
 import { buildReport, REPORT_TYPES, type ReportFilters, type ReportType } from "@/lib/reports";
 
@@ -21,7 +21,7 @@ function parseFilters(body: Record<string, unknown>, fallbackClient: string | nu
 
 export async function GET() {
   try {
-    const user = await requireApiUser();
+    const user = await requireApiMenu("reports");
     const rows = await db
       .select({
         id: generatedReports.id,
@@ -48,7 +48,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireApiUser(["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"]);
+    const user = await requireApiMenu("reports", ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"]);
     const body = (await request.json()) as Record<string, unknown> & { type?: ReportType; format?: "XLSX" | "CSV" | "PDF" };
     if (!body.type || !REPORT_TYPES.some((t) => t.value === body.type)) return jsonError("Unknown report type", 400);
     const format = body.format || "XLSX";

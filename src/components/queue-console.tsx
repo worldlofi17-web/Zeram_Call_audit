@@ -4,7 +4,7 @@ import { DeleteRecordButton } from "@/components/delete-record-button";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Clock, Info, Loader2, Pause, Play, RotateCcw, Trash2, Zap } from "lucide-react";
-import { Badge, Button, Card, CardHeader, EmptyState, Select, StatCard, StatusBadge, formatDate, useToast } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, EmptyState, LinkButton, Select, StatCard, StatusBadge, formatDate, useToast } from "@/components/ui";
 import { api, TableShell, Td } from "@/components/forms";
 
 type Job = {
@@ -149,6 +149,13 @@ export function QueueConsole({ role, clients }: { role: string; clients: { id: s
     return () => clearInterval(interval);
   }, [autoTick, load]);
 
+  const filtersActive = status !== "ALL" || stage !== "ALL" || Boolean(clientId);
+  const clearFilters = () => {
+    setStatus("ALL");
+    setStage("ALL");
+    setClientId("");
+  };
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-line bg-surface px-4 py-3">
@@ -244,7 +251,21 @@ export function QueueConsole({ role, clients }: { role: string; clients: { id: s
         </div>
 
         {jobs.length === 0 ? (
-          <EmptyState title="No jobs match these filters" description="Upload calls or retry a failed batch to populate the queue." />
+          loading ? (
+            <EmptyState title="Loading queue" description="Fetching the latest job state." />
+          ) : filtersActive ? (
+            <EmptyState
+              title="No jobs match these filters"
+              description="Adjust or clear the filters to see the full queue."
+              action={<Button size="sm" variant="outline" onClick={clearFilters}>Clear filters</Button>}
+            />
+          ) : (
+            <EmptyState
+              title="Queue is empty"
+              description="Upload calls to queue transcription and audits. Background processing keeps jobs moving automatically."
+              action={<LinkButton href="/upload" size="sm">Upload calls</LinkButton>}
+            />
+          )
         ) : (
           <TableShell
             head={[

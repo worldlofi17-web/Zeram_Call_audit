@@ -1,9 +1,22 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { calls, processingJobs } from "@/db/schema";
-import { assertClientAccess, logActivity, requireApiUser } from "@/lib/auth";
+import { assertClientAccess, logActivity, requireApiMenu, requireApiUser } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk } from "@/lib/http";
 import { cancelJobs } from "@/lib/pipeline";
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await requireApiMenu("calls");
+    const { id } = await params;
+    const [call] = await db.select({ status: calls.status, clientId: calls.clientId }).from(calls).where(eq(calls.id, id));
+    if (!call) return jsonError("Call not found", 404);
+    assertClientAccess(user, call.clientId);
+    return jsonOk({ status: call.status }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {

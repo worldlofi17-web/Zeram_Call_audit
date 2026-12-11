@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { processingMessage } from "@/lib/http";
 import { db } from "@/db";
 import {
+  agents,
   auditParameterResults,
   audits,
   calls,
@@ -15,11 +16,16 @@ import {
 import { requireMenu } from "@/lib/auth";
 import { Badge, PageHeader, StatusBadge } from "@/components/ui";
 import { formatDate } from "@/lib/format";
+import { canAccessMenu } from "@/lib/navigation";
+import { isFinalized, resolveAgent } from "@/lib/coaching";
+import { CoachingCallForm } from "@/components/coaching-forms";
 import { CallDetail } from "@/components/call-detail";
 
 export const dynamic = "force-dynamic";
 
-export default async function CallPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CallPage({ params, searchParams }: {
+  params: Promise<{ id: string }>; searchParams: Promise<{ auditId?: string }>;
+}) {
   const user = await requireMenu("calls");
   const { id } = await params;
   const row = (
@@ -40,15 +46,31 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
   if (user.role !== "SUPER_ADMIN" && user.clientId !== row.clientId) notFound();
 
   const call = row.call;
+  const { auditId } = await searchParams;
+  const selectedAuditId = auditId || call.latestAuditId;
+  const historical = Boolean(selectedAuditId && selectedAuditId !== call.latestAuditId);
   const [transcription, audit] = await Promise.all([
     db.select().from(transcriptions).where(eq(transcriptions.callId, id)).limit(1).then((r) => r[0]),
-    call.latestAuditId ? db.select().from(audits).where(eq(audits.id, call.latestAuditId)).limit(1).then((r) => r[0]) : Promise.resolve(undefined),
+    selectedAuditId ? db.select().from(audits).where(and(eq(audits.id, selectedAuditId), eq(audits.callId, id),
+      eq(audits.clientId, call.clientId))).limit(1).then((r) => r[0]) : Promise.resolve(undefined),
   ]);
+  if (auditId && !audit) notFound();
+  const displayStatus = historical && audit?.status === "REVIEW_REQUIRED" ? "AUDIT_REVIEW_REQUIRED"
+    : historical ? audit?.status === "NOT_AUDITABLE" ? "NOT_AUDITABLE" : "COMPLETED" : call.status;
   const [results, callViolations, reviews] = await Promise.all([
     audit ? db.select().from(auditParameterResults).where(eq(auditParameterResults.auditId, audit.id)).orderBy(asc(auditParameterResults.parameterCode)) : Promise.resolve([]),
-    db.select().from(violations).where(eq(violations.callId, id)).orderBy(asc(violations.severity)),
-    db.select().from(manualAuditReviews).where(eq(manualAuditReviews.callId, id)).orderBy(desc(manualAuditReviews.createdAt)),
+    db.select().from(violations).where(and(eq(violations.callId, id), historical && audit ? eq(violations.auditId, audit.id) : undefined)).orderBy(asc(violations.severity)),
+    db.select().from(manualAuditReviews).where(and(eq(manualAuditReviews.callId, id), historical && audit ? eq(manualAuditReviews.auditId, audit.id) : undefined)).orderBy(desc(manualAuditReviews.createdAt)),
   ]);
+  const canCoach = !historical && canAccessMenu(user.role, user.menuAccess, "coaching");
+  const agent = canCoach ? await resolveAgent(call.clientId, call.agentId) : null;
+  const roster = canCoach && !agent ? await db.select({ id: agents.id, name: agents.name }).from(agents)
+    .where(eq(agents.clientId, call.clientId)).orderBy(agents.name) : [];
+  const auditSnapshot = (audit?.configSnapshot || {}) as {
+    scoring?: { minCoverage?: number };
+    eligibility?: { thresholds?: { minAuditCoveragePercent?: number } };
+  };
+  const coverageMin = auditSnapshot.scoring?.minCoverage ?? auditSnapshot.eligibility?.thresholds?.minAuditCoveragePercent ?? null;
 
   return (
     <div className="animate-fade">
@@ -58,20 +80,23 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
         description={`${row.clientName} · ${row.campaignName || "General"} · ${call.agentName || "Unknown agent"} · ${call.callDate ? formatDate(call.callDate) : "date unknown"}`}
         actions={
           <>
-            <StatusBadge status={call.status} />
-            {call.needsReview ? <Badge tone="warn">Human review required</Badge> : null}
+            <StatusBadge status={displayStatus} />
+            {historical && <Badge tone="neutral">Previous audit</Badge>}
+            {!historical && call.needsReview ? <Badge tone="warn">Human review required</Badge> : null}
             <Badge tone="neutral">{call.language}</Badge>
           </>
         }
       />
+      {canCoach && <CoachingCallForm callId={call.id} mapped={Boolean(agent)} roster={roster} finalized={Boolean(audit && isFinalized(call, audit))} />}
       <CallDetail
         role={user.role}
+        historical={historical}
         call={{
           id: call.id,
           ref: call.ref,
-          status: call.status,
-          score: call.score,
-          band: call.band,
+          status: displayStatus,
+          score: historical ? audit?.score ?? null : call.score,
+          band: historical ? audit?.band ?? null : call.band,
           passingScore: call.passingScore,
           agentName: call.agentName,
           agentId: call.agentId,
@@ -84,9 +109,9 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
           durationSeconds: call.durationSeconds,
           language: call.language,
           disposition: call.disposition,
-          needsReview: call.needsReview,
+          needsReview: historical ? Boolean(audit?.needsHumanReview) : call.needsReview,
           criticalViolations: call.criticalViolations,
-          failureReason: processingMessage(call.failureReason, user.role === "SUPER_ADMIN"),
+          failureReason: historical ? null : processingMessage(call.failureReason, user.role === "SUPER_ADMIN"),
           retryCount: call.retryCount,
         }}
         transcription={
@@ -116,6 +141,7 @@ export default async function CallPage({ params }: { params: Promise<{ id: strin
                 agentSentiment: audit.agentSentiment,
                 score: audit.score,
                 coverage: audit.coverage,
+                coverageMin,
                 band: audit.band,
                 status: audit.status,
                 model: user.role === "SUPER_ADMIN" ? audit.model : null,

@@ -59,6 +59,7 @@ export function LinkButton({
   className,
   children,
   target,
+  download,
 }: {
   href: string;
   variant?: keyof typeof buttonVariants;
@@ -66,11 +67,14 @@ export function LinkButton({
   className?: string;
   children: React.ReactNode;
   target?: string;
+  download?: boolean;
 }) {
   return (
     <Link
       href={href}
       target={target}
+      download={download}
+      prefetch={download ? false : undefined}
       className={cn(
         "inline-flex items-center justify-center font-medium transition-colors",
         buttonVariants[variant],
@@ -219,7 +223,7 @@ const STATUS_TONES: Record<string, Tone> = {
 export function StatusBadge({ status, className }: { status: string | null | undefined; className?: string }) {
   const value = (status || "UNKNOWN").toUpperCase();
   const tone = STATUS_TONES[value] || "neutral";
-  return <Badge tone={tone} className={className}>{value.replace(/_/g, " ")}</Badge>;
+  return <Badge tone={tone} className={className}>{value === "AUDIT_QUEUED" ? "QUEUED" : value === "AUDITING" ? "PROCESSING" : value.replace(/_/g, " ")}</Badge>;
 }
 
 export function ScoreBadge({ score, band }: { score: number | null | undefined; band?: string | null }) {

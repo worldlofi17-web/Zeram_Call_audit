@@ -85,7 +85,7 @@ export function WalletManager({
     setSavingRate(true);
     try {
       await api(`/api/crud/clients/${clientId}`, { method: "PATCH", body: JSON.stringify({ costPerSuccessfulAudit: value }) });
-      toast.success("Per-audit rate updated", value > 0 ? `New rate ${formatCurrency(value, currency)} per successful audit.` : "Usage is no longer metered per audit.");
+      toast.success("Per-audit rate updated", value > 0 ? `New rate ${formatCurrency(value, currency)} per billable audit.` : "Usage is no longer metered per audit.");
       router.refresh();
     } catch (err) {
       toast.error("Rate update failed", (err as Error).message);
@@ -99,7 +99,7 @@ export function WalletManager({
       <Card>
         <CardHeader
           title="Wallet & billing"
-          subtitle={`Prepaid credits for ${clientName}. One deduction happens per successful audit; new uploads and audits pause when the balance cannot cover the next audit.`}
+          subtitle={`Prepaid credits for ${clientName}. The per-call charge covers audit processing. New work pauses when the wallet cannot cover the next audit.`}
           action={blocked ? <Badge tone="danger">Recharge required</Badge> : <Badge tone="success">Active</Badge>}
         />
         <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -111,7 +111,7 @@ export function WalletManager({
             sub={blocked ? "Not enough for the next audit" : "Ready for audits"}
           />
           <StatCard
-            label="Per successful audit"
+            label="Per billable audit"
             value={rateNum > 0 ? formatCurrency(rateNum, currency) : "Not set"}
             tone="info"
             sub="Deducted only after a completed audit"
@@ -161,9 +161,9 @@ export function WalletManager({
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                   <ArrowDownRight className="h-3.5 w-3.5 text-brand" /> Per-audit pricing
                 </p>
-                <p className="text-[10.5px] text-muted">Amount deducted from the wallet each time an audit completes successfully.</p>
+                <p className="text-[10.5px] text-muted">Amount deducted from the wallet once per billable call.</p>
               </div>
-              <Field label={`Cost per successful audit (${currency})`} hint="Set to 0 to stop per-audit deductions.">
+              <Field label={`Audit rate (${currency})`} hint="Set to 0 to stop per-audit deductions.">
                 <Input type="number" min="0" step="0.01" value={rateInput} onChange={(e) => setRateInput(e.target.value)} />
               </Field>
               <Button type="submit" variant="secondary" loading={savingRate} disabled={rateInput === ""}>
@@ -181,7 +181,7 @@ export function WalletManager({
       <Card>
         <CardHeader title="Wallet ledger" subtitle="Most recent 200 credits, debits and adjustments for this client." />
         {ledger.length === 0 ? (
-          <EmptyState title="No wallet activity yet" description="Recharges and successful-audit deductions will appear here." />
+          <EmptyState title="No wallet activity yet" description="Recharges and audit processing charges will appear here." />
         ) : (
           <TableShell head={["Date", "Type", "Reason", "Call", "Amount", "Balance after", "By"]}>
             {ledger.map((row) => {
@@ -193,7 +193,7 @@ export function WalletManager({
                   <Td>
                     <Badge tone={credit ? "success" : row.entryType === "DEBIT" ? "danger" : "neutral"}>{row.entryType}</Badge>
                   </Td>
-                  <Td className="max-w-[28rem] text-[11px]">{row.reason}</Td>
+                  <Td className="max-w-[28rem] text-[11px]">{row.reason.replace(/^Successful audit deduction:/, "Audit processing charge:")}</Td>
                   <Td className="text-[10.5px]">
                     {row.callId ? (
                       <Link href={`/calls/${row.callId}`} className="font-mono text-brand hover:underline">

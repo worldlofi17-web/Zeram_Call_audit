@@ -1,4 +1,4 @@
-﻿import { sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   boolean,
@@ -21,6 +21,7 @@ import {
 export type Role = "SUPER_ADMIN" | "CLIENT_ADMIN" | "QUALITY_ANALYST" | "VIEWER";
 export type MenuKey =
   | "dashboard"
+  | "coaching"
   | "wallet"
   | "upload"
   | "calls"
@@ -460,6 +461,43 @@ export const auditParameterResults = pgTable(
   },
   (t) => [index("audit_results_audit_idx").on(t.auditId), index("audit_results_call_idx").on(t.callId)],
 );
+
+export type CoachingStatus = "OPEN" | "IN_PROGRESS" | "FOLLOW_UP_DUE" | "COMPLETED";
+export type CoachingCriterion = {
+  code: string;
+  name: string;
+  status: FindingStatus;
+  earned: number;
+  max: number;
+  evidence: { quote: string; start_seconds?: number; end_seconds?: number }[];
+};
+
+export const coachingRules = pgTable("coaching_rules", {
+  clientId: uid("client_id").primaryKey().references(() => clients.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").default(false).notNull(),
+  cutoff: doublePrecision("cutoff").default(75).notNull(),
+});
+
+export const coachingTasks = pgTable("coaching_tasks", {
+  id: id(),
+  clientId: uid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  callId: uid("call_id").notNull().references(() => calls.id, { onDelete: "cascade" }),
+  auditId: uid("audit_id").references(() => audits.id, { onDelete: "set null" }),
+  agentId: uid("agent_id").notNull().references(() => agents.id, { onDelete: "restrict" }),
+  score: doublePrecision("score").notNull(),
+  cutoff: doublePrecision("cutoff").notNull(),
+  criteria: jsonb("criteria").$type<CoachingCriterion[]>().default([]).notNull(),
+  plan: text("plan").notNull(),
+  ownerId: uid("owner_id").references(() => users.id, { onDelete: "set null" }),
+  dueDate: varchar("due_date", { length: 10 }),
+  status: varchar("status", { length: 20 }).$type<CoachingStatus>().default("OPEN").notNull(),
+  followUpAuditId: uid("follow_up_audit_id").references(() => audits.id, { onDelete: "set null" }),
+  completionReason: text("completion_reason"),
+  reviewedSource: jsonb("reviewed_source").$type<{ auditId: string; score: number | null }>(),
+  followUpEvidence: jsonb("follow_up_evidence").$type<{ callId: string; ref: string; score: number; criteria: CoachingCriterion[] }>(),
+  reviewRequired: boolean("review_required").default(false).notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("coaching_tasks_call_uq").on(t.callId), index("coaching_tasks_client_status_idx").on(t.clientId, t.status)]);
 
 export const violations = pgTable(
   "violations",

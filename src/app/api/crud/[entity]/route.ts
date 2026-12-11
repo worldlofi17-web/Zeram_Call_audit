@@ -126,7 +126,7 @@ const alertRuleSchema = z.object({
   requiresApproval: z.boolean().optional(),
 });
 
-const menuKeys = ["dashboard","upload","calls","queue","reports","clients","settings","users","alerts","campaigns","prompts","parameters","integrations","activity","audits","transcriptions"] as const;
+const menuKeys = ["dashboard","coaching","upload","calls","queue","reports","clients","settings","users","alerts","campaigns","prompts","parameters","integrations","activity","audits","transcriptions"] as const;
 const userSchema = z.object({
   email: z.string().email(),
   name: z.string().min(2).max(120),

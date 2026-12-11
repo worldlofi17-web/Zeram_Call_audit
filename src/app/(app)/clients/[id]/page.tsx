@@ -186,7 +186,7 @@ export default async function ClientDetailPage({
               label="Wallet balance"
               value={formatCurrency(client.balanceAmount, client.currency || "INR")}
               tone={Number(client.costPerSuccessfulAudit) > 0 && Number(client.balanceAmount) < Number(client.costPerSuccessfulAudit) ? "danger" : "success"}
-              sub={Number(client.costPerSuccessfulAudit) > 0 ? `${formatCurrency(client.costPerSuccessfulAudit, client.currency || "INR")} per successful audit` : "No per-audit rate set"}
+              sub={Number(client.costPerSuccessfulAudit) > 0 ? `${formatCurrency(client.costPerSuccessfulAudit, client.currency || "INR")} per billable audit` : "No per-audit rate set"}
               href={`/clients/${client.id}?tab=wallet`}
             />
           </div>

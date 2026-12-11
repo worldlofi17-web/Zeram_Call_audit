@@ -1,6 +1,7 @@
-﻿import { randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { markCoachingSourceChanged } from "@/lib/coaching";
 import {
   alerts,
   auditParameterResults,
@@ -553,7 +554,7 @@ async function handleAudit(job: ProcessingJob) {
           amount: cost,
           callId: call.id,
           auditId,
-          reason: `Successful audit deduction: ${call.ref}`,
+          reason: `Audit processing charge: ${call.ref}`,
           metadata: { callRef: call.ref },
         });
         if (!debit.ok) {
@@ -579,10 +580,10 @@ async function handleAudit(job: ProcessingJob) {
     }
   }
 
-  await setCallStatus(
-    call.id,
-    actualFinalStatus,
-    {
+  await db.transaction(async (tx) => {
+    await tx.update(calls).set({
+      status: actualFinalStatus as "COMPLETED" | "AUDIT_REVIEW_REQUIRED" | "FAILED",
+      updatedAt: new Date(),
       latestAuditId: auditId,
       score: scoreResult.score,
       band: scoreResult.score === null ? null : scoreResult.band,
@@ -592,9 +593,12 @@ async function handleAudit(job: ProcessingJob) {
       failureReason: actualFailureReason,
       auditReason: null,
       processingMs: result.latencyMs,
-      costAmount: chargedAmount !== null ? chargedAmount.toFixed(2) : ((call as any).costAmount ?? null),
-    },
-  );
+      costAmount: chargedAmount !== null ? chargedAmount.toFixed(2) : call.costAmount,
+    }).where(eq(calls.id, call.id));
+    if (actualFinalStatus === "COMPLETED") {
+      await markCoachingSourceChanged(tx, null, { clientId: call.clientId, callId: call.id, auditId, score: scoreResult.score });
+    }
+  });
 
   await evaluateAndCreateAlerts({
     clientId: call.clientId,

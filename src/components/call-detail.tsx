@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -18,7 +18,7 @@ import {
   Trash2,
   Volume2,
 } from "lucide-react";
-import { Badge, Button, Card, CardHeader, Field, ScoreBadge, Select, StatusBadge, Textarea, formatDate, formatDuration, useToast } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, Field, LinkButton, ScoreBadge, Select, StatusBadge, Textarea, formatDate, formatDuration, useToast } from "@/components/ui";
 import { api, TableShell, Td } from "@/components/forms";
 
 type Segment = { start: number; end: number; speaker?: string; text: string; avg_logprob?: number; needs_review?: boolean };
@@ -85,6 +85,7 @@ export type CallDetailProps = {
     agentSentiment: string | null;
     score: number | null;
     coverage: number | null;
+    coverageMin: number | null;
     band: string | null;
     status: string;
     model: string | null;
@@ -111,11 +112,12 @@ export type CallDetailProps = {
     needsReview: boolean;
     status: string;
   }[];
+  historical?: boolean;
   reviews: { id: string; reviewerName: string | null; decision: string; finalScore: number | null; reason: string; createdAt: string }[];
 };
 
 export function CallDetail(props: CallDetailProps) {
-  const { role, call, transcription, audit, results, violations, reviews } = props;
+  const { role, call, transcription, audit, results, violations, reviews, historical } = props;
   const router = useRouter();
   const toast = useToast();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -126,8 +128,8 @@ export function CallDetail(props: CallDetailProps) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewForm, setReviewForm] = useState({ decision: "APPROVED", reason: "", finalScore: "" });
   const [deleteConfirm, setDeleteConfirm] = useState("");
-  const canReview = ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"].includes(role);
-  const canDelete = ["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role);
+  const canReview = !historical && ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"].includes(role);
+  const canDelete = !historical && ["SUPER_ADMIN", "CLIENT_ADMIN"].includes(role);
   const processing = ["UPLOADED", "VALIDATING", "QUEUED", "TRANSCRIBING", "TRANSCRIPTION_COMPLETED", "AUDIT_QUEUED", "AUDITING"].includes(call.status);
   const previousStatus = useRef(call.status);
 
@@ -145,9 +147,24 @@ export function CallDetail(props: CallDetailProps) {
 
   useEffect(() => {
     if (!processing) return;
-    const timer = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(timer);
-  }, [processing, router]);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/calls/${call.id}`, { signal: controller.signal, cache: "no-store" });
+        if (response.ok) {
+          const result = await response.json();
+          if (!controller.signal.aborted && result.status && result.status !== call.status) router.refresh();
+        }
+      } catch {
+        // Keep the last confirmed call status while the connection recovers.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
+      }
+    };
+    timer = setTimeout(poll, 5000);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [call.id, call.status, processing, router]);
 
   const segments = useMemo(() => transcription?.segments || [], [transcription]);
   const visibleSegments = useMemo(() => {
@@ -219,6 +236,16 @@ export function CallDetail(props: CallDetailProps) {
   };
 
   const activeSegmentIndex = segments.findIndex((s) => currentTime >= s.start && currentTime <= s.end);
+  const reviewState = call.status === "TRANSCRIPTION_REVIEW_REQUIRED" || call.status === "AUDIT_REVIEW_REQUIRED";
+  const showFailure = Boolean(call.failureReason) && !processing;
+  const failureHeading = call.status === "FAILED"
+    ? `Processing failed (${call.retryCount} retries)`
+    : reviewState
+      ? "Reason for review"
+      : "Last attempt";
+  const failureTone = call.status === "FAILED"
+    ? "border-danger/30 bg-danger-soft text-danger"
+    : "border-warn/30 bg-warn-soft text-warn";
 
   return (
     <div className="space-y-4">
@@ -246,18 +273,16 @@ export function CallDetail(props: CallDetailProps) {
             title="Recording & transcript"
             subtitle={[transcription?.language || call.language, formatDuration(call.durationSeconds), transcription?.model].filter(Boolean).join(" \u00b7 ")}
             action={
-              <>
+              !historical && <>
                 <Button size="sm" variant="outline" onClick={() => action("retranscribe")} loading={busy === "retranscribe"}>
                   <RefreshCw className="h-3.5 w-3.5" /> Re-transcribe
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => action("reaudit")} loading={busy === "reaudit"}>
                   <Sparkles className="h-3.5 w-3.5" /> Re-audit
                 </Button>
-                <a href={`/api/calls/${call.id}/report`} target="_blank" rel="noreferrer">
-                  <Button size="sm">
-                    <Download className="h-3.5 w-3.5" /> PDF
-                  </Button>
-                </a>
+                <LinkButton href={`/api/calls/${call.id}/report`} size="sm" download>
+                  <Download className="h-3.5 w-3.5" /> PDF
+                </LinkButton>
               </>
             }
           />
@@ -427,8 +452,11 @@ export function CallDetail(props: CallDetailProps) {
               ) : null}
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 <div className="rounded-lg border border-line bg-surface-2 p-2">
-                  <p className="text-[10px] uppercase text-muted">Coverage</p>
+                  <p className="text-[10px] uppercase text-muted">Evidence coverage</p>
                   <p className="font-semibold text-ink">{audit?.coverage != null ? `${audit.coverage}%` : "Not scored"}</p>
+                  {audit?.coverageMin != null ? (
+                    <p className="text-[9.5px] text-muted">Minimum {audit.coverageMin}% for a final score</p>
+                  ) : null}
                 </div>
                 <div className="rounded-lg border border-line bg-surface-2 p-2">
                   <p className="text-[10px] uppercase text-muted">Critical findings</p>
@@ -443,6 +471,11 @@ export function CallDetail(props: CallDetailProps) {
                   <p className="font-semibold text-ink">{audit?.callOutcome || "—"}</p>
                 </div>
               </div>
+              {audit && audit.coverage != null && audit.coverageMin != null && audit.coverage < audit.coverageMin && call.score == null ? (
+                <p className="rounded-lg border border-warn/30 bg-warn-soft p-2 text-[11px] text-warn">
+                  Evidence coverage is {audit.coverage}%, below the {audit.coverageMin}% minimum. No final score is published and the audit is held for human review.
+                </p>
+              ) : null}
               {audit ? (
                 <>
                   <div>
@@ -480,9 +513,9 @@ export function CallDetail(props: CallDetailProps) {
               ) : (
                 <p className="text-[11px] text-muted">No AI audit exists for this call yet.</p>
               )}
-              {call.failureReason ? (
-                <div className="rounded-lg border border-danger/30 bg-danger-soft p-2 text-[11px] text-danger">
-                  <p className="font-semibold">Last failure ({call.retryCount} retries)</p>
+              {showFailure ? (
+                <div className={`rounded-lg border p-2 text-[11px] ${failureTone}`}>
+                  <p className="font-semibold">{failureHeading}</p>
                   <p className="mt-0.5 break-words">{call.failureReason}</p>
                 </div>
               ) : null}

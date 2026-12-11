@@ -245,7 +245,7 @@ export function ClientForm({
                 <Input type="number" min={0} step="0.01" value={form.balanceAmount} onChange={(e) => set("balanceAmount", e.target.value)} />
               </Field>
             )}
-            <Field label="Cost per successful audit (INR)" hint="Deducted once when call reaches COMPLETED.">
+            <Field label="Audit rate (INR)" hint="The per-call charge covers audit processing.">
               <Input type="number" min={0} step="0.01" value={form.costPerSuccessfulAudit} onChange={(e) => set("costPerSuccessfulAudit", e.target.value)} />
             </Field>
           </>

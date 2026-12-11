@@ -6,7 +6,8 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   try {
-    const result = await commitUpload(await readUpload(request));
+    const upload = await readUpload(request);
+    const result = await commitUpload(upload);
     if (result.imported) wakeWorkerAfterResponse();
     return jsonOk(result);
   } catch (error) {

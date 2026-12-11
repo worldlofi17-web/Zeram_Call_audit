@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { generatedReports } from "@/db/schema";
-import { assertClientAccess, requireApiUser } from "@/lib/auth";
+import { assertClientAccess, requireApiMenu } from "@/lib/auth";
 import { handleApiError, jsonError } from "@/lib/http";
 import { buildPdf, buildReport, toCsv, toExcel, type ReportFilters, type ReportType } from "@/lib/reports";
 
@@ -9,7 +9,7 @@ export const maxDuration = 120;
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const user = await requireApiUser();
+    const user = await requireApiMenu("reports");
     const { id } = await params;
     const report = (await db.select().from(generatedReports).where(eq(generatedReports.id, id)).limit(1))[0];
     if (!report) return jsonError("Report not found", 404);

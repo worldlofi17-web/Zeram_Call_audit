@@ -5,7 +5,7 @@ import { readUpload, inspectUpload } from "@/lib/uploads";
 export async function POST(request: Request) {
   try {
     const upload = await readUpload(request);
-    const { summary, preview, invalidRows, eligibleCalls } = inspectUpload(upload);
+    const { summary, preview, invalidRows, eligibleCalls, duplicates } = inspectUpload(upload);
     return jsonOk({
       requestId: randomUUID(),
       fileName: upload.file.name,
@@ -17,6 +17,7 @@ export async function POST(request: Request) {
       preview,
       invalidRows,
       eligibleCalls,
+      duplicates,
     });
   } catch (error) {
     return handleApiError(error);

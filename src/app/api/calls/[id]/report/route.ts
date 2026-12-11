@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditParameterResults, audits, calls, campaigns, clients, transcriptions, violations } from "@/db/schema";
-import { assertClientAccess, requireApiUser } from "@/lib/auth";
+import { assertClientAccess, requireApiMenu } from "@/lib/auth";
 import { handleApiError, jsonError } from "@/lib/http";
 import { buildPdf, type ReportDataset } from "@/lib/reports";
 
@@ -9,7 +9,7 @@ export const maxDuration = 120;
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const user = await requireApiUser();
+    const user = await requireApiMenu("calls");
     const { id } = await params;
     const call = (await db.select().from(calls).where(eq(calls.id, id)).limit(1))[0];
     if (!call) return jsonError("Call not found", 404);
@@ -99,10 +99,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     };
 
     const pdf = await buildPdf(dataset);
+    const safeRef = call.ref.replace(/[^\w.-]+/g, "_").slice(0, 80) || call.id;
     return new Response(new Uint8Array(pdf), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${call.ref}-audit-report.pdf"`,
+        "Content-Disposition": `attachment; filename="${safeRef}-audit-report.pdf"`,
+        "Cache-Control": "no-store",
       },
     });
   } catch (error) {

@@ -37,7 +37,7 @@ function formatAmount(value: number, currency: string) {
 }
 
 export function insufficientFundsMessage(balance: number, rate: number, currency = "INR") {
-  return `Insufficient wallet balance. Available ${formatAmount(balance, currency)}, but each successful audit costs ${formatAmount(rate, currency)}. Please recharge to continue.`;
+  return `Insufficient wallet balance. Available ${formatAmount(balance, currency)}, but the per-call audit rate is ${formatAmount(rate, currency)}. Please recharge to continue.`;
 }
 
 export async function getWalletInfo(clientId: string): Promise<WalletInfo | null> {

@@ -276,7 +276,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ en
           patch.menuAccess = null;
         }
         if ("menuAccess" in patch) {
-          const allowed = new Set(["dashboard","upload","calls","queue","reports","clients","settings","users","alerts","campaigns","prompts","parameters","integrations","activity","audits","transcriptions"]);
+          const allowed = new Set(["dashboard","coaching","upload","calls","queue","reports","clients","settings","users","alerts","campaigns","prompts","parameters","integrations","activity","audits","transcriptions"]);
           if (patch.menuAccess !== null && (!Array.isArray(patch.menuAccess) || !patch.menuAccess.every((k) => allowed.has(String(k))))) {
             return jsonError("Invalid menu access", 400);
           }

@@ -47,11 +47,11 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
         <div className="grid gap-3 sm:grid-cols-3">
           <StatCard label="Combined balance" value={formatCurrency(totalBalance, "INR")} tone="brand" sub="Across all active clients" />
           <StatCard label="Client wallets" value={formatNumber(clientRows.length)} tone="info" sub="Tenant accounts on the platform" />
-          <StatCard label="Need recharge" value={formatNumber(needsRecharge)} tone={needsRecharge ? "danger" : "success"} sub="Balance below one successful audit" />
+          <StatCard label="Need recharge" value={formatNumber(needsRecharge)} tone={needsRecharge ? "danger" : "success"} sub="Balance below the per-call audit rate" />
         </div>
         <Card>
-          <CardHeader title="Client wallets" subtitle="Every successful audit deducts the client's per-audit rate once." />
-          <TableShell head={["Client", "Status", "Balance", "Per successful audit", "Audits left", "Actions"]}>
+          <CardHeader title="Client wallets" subtitle="A per-call charge covers audit processing." />
+          <TableShell head={["Client", "Status", "Balance", "Audit rate", "Audits left", "Actions"]}>
             {clientRows.map((client) => {
               const balance = Number(client.balanceAmount || 0);
               const rate = Number(client.costPerSuccessfulAudit || 0);

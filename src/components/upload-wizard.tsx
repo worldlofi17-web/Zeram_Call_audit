@@ -1,7 +1,7 @@
 "use client";
 
 import { DeleteRecordButton } from "@/components/delete-record-button";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Link2, Loader2, Play, Search, Upload, X } from "lucide-react";
 import { Badge, Button, Card, CardHeader, EmptyState, LinkButton, Modal, Select, StatusBadge, useToast } from "@/components/ui";
@@ -24,9 +24,10 @@ type PreviewResponse = {
   mapping: Record<string, string>;
   targets: { key: string; label: string; required: boolean; description?: string }[];
   preview: PreviewRow[];
-  summary: { total: number; valid: number; invalid: number; recordingUrls: number };
+  summary: { total: number; valid: number; invalid: number; recordingUrls: number; duplicates: number };
   eligibleCalls: { rowNumber: number; recordingUrl: string; externalCallId: string | null }[];
   invalidRows: PreviewRow[];
+  duplicates: { rowNumber: number; duplicateOfRow: number }[];
 };
 
 type HistoryRow = {
@@ -72,7 +73,7 @@ export function UploadWizard({
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ imported: number } | null>(null);
+  const [result, setResult] = useState<{ imported: number; duplicateRows?: number } | null>(null);
 
   const clientCampaigns = campaigns.filter((c) => c.clientId === clientId);
   const canManageClients = role === "SUPER_ADMIN";
@@ -192,13 +193,17 @@ export function UploadWizard({
         form.append("selectedRow", String(specificCall.rowNumber));
       }
       form.append("requestId", preview.requestId);
-      const data = await api<{ imported: number }>("/api/uploads/commit", {
+      const data = await api<{ imported: number; duplicateRows?: number }>("/api/uploads/commit", {
         method: "POST",
         body: form,
       });
       setResult(data);
       setConfirming(false);
-      toast.success(`${data.imported} calls queued`);
+      if (data.duplicateRows) {
+        toast.info(`${data.imported} calls queued`, `${data.duplicateRows} duplicate recording URLs were skipped.`);
+      } else {
+        toast.success(`${data.imported} calls queued`);
+      }
       router.refresh();
     } catch (err) {
       toast.error("Import failed", (err as Error).message);
@@ -229,9 +234,9 @@ export function UploadWizard({
   };
 
   const lookup = identifier.trim();
-  const matches = useMemo(() => lookup ? (preview?.eligibleCalls ?? []).filter(
+  const matches = lookup ? (preview?.eligibleCalls ?? []).filter(
     (call) => call.recordingUrl === lookup || call.externalCallId === lookup,
-  ) : [], [lookup, preview]);
+  ) : [];
   const specificCall = matches.length === 1 ? matches[0] : matches.find((call) => String(call.rowNumber) === selectedRow);
   const requestedLimit = Number(auditLimit);
   const eligibleCount = preview?.summary.valid ?? 0;
@@ -380,6 +385,16 @@ export function UploadWizard({
                 ))}
               </div>
 
+              {preview.summary.duplicates > 0 ? (
+                <div className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-[11px] text-warn">
+                  {preview.summary.duplicates} {preview.summary.duplicates === 1 ? "row repeats" : "rows repeat"} a recording URL within this file. Only the first occurrence is imported. Recordings already imported for this client are also skipped when you confirm.
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted">
+                  Preview is a format check. Recordings already imported for this client are detected and skipped when you confirm.
+                </p>
+              )}
+
               <details className="rounded-xl border border-line bg-surface-2/40 p-3">
                 <summary className="cursor-pointer text-sm font-medium text-ink">Column mapping <span className="ml-2 text-xs font-normal text-muted">{Object.keys(mapping).length} mapped</span></summary>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -436,14 +451,21 @@ export function UploadWizard({
                 <div className="flex items-start gap-2 rounded-lg border border-success/30 bg-success-soft px-3 py-2.5">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 text-success" />
                   <div className="flex-1">
-                    <p className="text-xs font-semibold text-success">{result.imported} calls imported and queued</p>
+                    <p className="text-xs font-semibold text-success">
+                      {result.imported ? `${result.imported} ${result.imported === 1 ? "call" : "calls"} imported and queued` : "No new calls imported"}
+                    </p>
                     <p className="text-[11px] text-muted">
-                      Processing runs automatically. A popup will tell you when transcription and auditing finish, or open the Processing Queue to watch progress.
+                      {result.duplicateRows ? `${result.duplicateRows} duplicate recording ${result.duplicateRows === 1 ? "URL was" : "URLs were"} already imported and skipped. ` : ""}
+                      {result.imported
+                        ? "Processing runs automatically. A popup will tell you when transcription and auditing finish, or open the Processing Queue to watch progress."
+                        : "Choose a different file or a recording that has not been imported yet."}
                     </p>
                   </div>
-                  <LinkButton size="sm" variant="outline" href="/queue">
-                    <Play className="h-3 w-3" /> Go to queue
-                  </LinkButton>
+                  {result.imported ? (
+                    <LinkButton size="sm" variant="outline" href="/queue">
+                      <Play className="h-3 w-3" /> Go to queue
+                    </LinkButton>
+                  ) : null}
                 </div>
               ) : (
                 <section className="overflow-hidden rounded-xl border border-brand/25 bg-surface shadow-sm">

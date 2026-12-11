@@ -1,4 +1,4 @@
-﻿import type { LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   AudioLines,
@@ -43,6 +43,7 @@ export const MENU_CATALOG: NavItem[] = [
   { key: "integrations", href: "/integrations", label: "Integrations", icon: Plug, roles: ["SUPER_ADMIN", "CLIENT_ADMIN"], group: "Admin" },
   { key: "activity", href: "/activity", label: "Activity Log", icon: Activity, roles: ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST", "VIEWER"], group: "Admin" },
   { key: "settings", href: "/settings", label: "Settings", icon: Cog, roles: ["SUPER_ADMIN", "CLIENT_ADMIN"], group: "Admin" },
+  { key: "coaching", href: "/coaching", label: "Coaching", icon: ListChecks, roles: ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST"], group: "Main" },
   { key: "audits", href: "/audits", label: "Audits", icon: AudioLines, roles: ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST", "VIEWER"], group: "Main" },
   { key: "transcriptions", href: "/transcriptions", label: "Transcriptions", icon: AudioLines, roles: ["SUPER_ADMIN", "CLIENT_ADMIN", "QUALITY_ANALYST", "VIEWER"], group: "Main" },
 ];
