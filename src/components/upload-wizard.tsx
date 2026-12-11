@@ -8,12 +8,15 @@ import { Badge, Button, Card, CardHeader, EmptyState, LinkButton, Modal, Select,
 import { api, TableShell, Td } from "@/components/forms";
 import { formatDate, formatNumber } from "@/components/ui";
 
+type PreviewDuplicate = { rowNumber: number; duplicateOfRow: number } | { rowNumber: number; alreadyImported: true };
+
 type PreviewRow = {
   rowNumber: number;
   valid: boolean;
   errors: string[];
   recordingUrl?: string;
   data: Record<string, string>;
+  duplicate: PreviewDuplicate | null;
 };
 
 type PreviewResponse = {
@@ -24,10 +27,10 @@ type PreviewResponse = {
   mapping: Record<string, string>;
   targets: { key: string; label: string; required: boolean; description?: string }[];
   preview: PreviewRow[];
-  summary: { total: number; valid: number; invalid: number; recordingUrls: number; duplicates: number };
+  summary: { total: number; valid: number; ready: number; invalid: number; recordingUrls: number; duplicates: number };
   eligibleCalls: { rowNumber: number; recordingUrl: string; externalCallId: string | null }[];
   invalidRows: PreviewRow[];
-  duplicates: { rowNumber: number; duplicateOfRow: number }[];
+  duplicates: PreviewDuplicate[];
 };
 
 type HistoryRow = {
@@ -239,7 +242,7 @@ export function UploadWizard({
   ) : [];
   const specificCall = matches.length === 1 ? matches[0] : matches.find((call) => String(call.rowNumber) === selectedRow);
   const requestedLimit = Number(auditLimit);
-  const eligibleCount = preview?.summary.valid ?? 0;
+  const eligibleCount = preview?.summary.ready ?? 0;
   const validCount = Number.isInteger(requestedLimit) && requestedLimit >= 1 && requestedLimit <= eligibleCount;
   const selectedCount = lookup ? Number(Boolean(specificCall)) : validCount ? requestedLimit : 0;
   const details = (preview?.targets ?? []).filter((target) => [
@@ -374,7 +377,7 @@ export function UploadWizard({
                 {[
                   { label: "Rows in file", value: preview.summary.total, icon: FileSpreadsheet, color: "bg-surface-2 text-ink-soft" },
                   { label: "Valid recording URLs", value: preview.summary.recordingUrls, icon: Link2, color: "bg-brand-soft text-brand-ink" },
-                  { label: "Ready to audit", value: preview.summary.valid, icon: CheckCircle2, color: "bg-success-soft text-success" },
+                  { label: "Ready to audit", value: preview.summary.ready, icon: CheckCircle2, color: "bg-success-soft text-success" },
                   { label: "Rows with issues", value: preview.summary.invalid, icon: AlertCircle, color: "bg-warn-soft text-warn" },
                 ].map(({ label, value, icon: Icon, color }) => (
                   <div key={label} className="rounded-xl border border-line bg-surface p-3 shadow-sm sm:p-4">
@@ -385,13 +388,9 @@ export function UploadWizard({
                 ))}
               </div>
 
-              {preview.summary.duplicates > 0 ? (
-                <div className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-[11px] text-warn">
-                  {preview.summary.duplicates} {preview.summary.duplicates === 1 ? "row repeats" : "rows repeat"} a recording URL within this file. Only the first occurrence is imported. Recordings already imported for this client are also skipped when you confirm.
-                </div>
-              ) : (
-                <p className="text-[11px] text-muted">
-                  Preview is a format check. Recordings already imported for this client are detected and skipped when you confirm.
+              {preview.summary.duplicates > 0 && (
+                <p className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-[11px] text-warn">
+                  {preview.summary.duplicates} duplicate {preview.summary.duplicates === 1 ? "row is" : "rows are"} excluded from Ready to audit.
                 </p>
               )}
 
@@ -427,9 +426,9 @@ export function UploadWizard({
                       <Td className="text-muted">{row.rowNumber}</Td>
                       <Td className="max-w-[280px] truncate font-mono text-[10px]">{row.recordingUrl || "—"}</Td>
                       {details.map((field) => <Td key={field.key} className="max-w-40 truncate">{row.data[mapping[field.key]] || "\u2014"}</Td>)}
-                      <Td>{row.valid ? <Badge tone="success">Ready</Badge> : <Badge tone="danger">Invalid</Badge>}</Td>
+                      <Td>{row.duplicate ? <Badge tone="warn">Duplicate</Badge> : row.valid ? <Badge tone="success">Ready</Badge> : <Badge tone="danger">Invalid</Badge>}</Td>
                       <Td className="max-w-[320px] text-[10px] text-muted">
-                        {row.errors.join("; ") || "—"}
+                        {row.duplicate ? ("alreadyImported" in row.duplicate ? "Already imported for this client" : `Repeats row ${row.duplicate.duplicateOfRow}`) : row.errors.join("; ") || "\u2014"}
                       </Td>
                     </tr>
                   ))}

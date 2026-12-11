@@ -161,6 +161,7 @@ async function main() {
   }
   const preview = await (await request("/api/uploads/preview", a.cookie, upload())).json();
   assert.equal(preview.summary.duplicates, 1);
+  assert.equal(preview.summary.ready, 2);
   assert.deepEqual(preview.duplicates, [{ rowNumber: 3, duplicateOfRow: 2 }]);
   const results = await Promise.all([request("/api/uploads/commit", a.cookie, upload()), request("/api/uploads/commit", a.cookie, upload())])
     .then((responses) => Promise.all(responses.map((response) => response.json())));
@@ -168,6 +169,28 @@ async function main() {
   assert.equal(imported.imported, 2);
   assert.equal(imported.batchId, replayed.batchId);
   assert.equal(replayed.replayed, true);
+  const repeat = await (await request("/api/uploads/preview", a.cookie, upload())).json();
+  assert.equal(repeat.summary.ready, 0);
+  assert.equal(repeat.summary.duplicates, 3);
+  assert.deepEqual(repeat.eligibleCalls, []);
+  assert.deepEqual(repeat.preview.map((row: { duplicate: unknown }) => row.duplicate), [
+    { rowNumber: 2, alreadyImported: true }, { rowNumber: 3, alreadyImported: true }, { rowNumber: 4, alreadyImported: true },
+  ]);
+  const mixedUpload = upload();
+  mixedUpload.set("file", new File([
+    "recording_url,external_call_id\nhttps://example.test/qa-upload.wav,existing\n" +
+    "https://example.test/qa-fresh.wav,fresh\n",
+  ], "qa-mixed.csv", { type: "text/csv" }));
+  mixedUpload.set("requestId", crypto.randomUUID());
+  mixedUpload.set("auditLimit", "1");
+  const mixedPreview = await (await request("/api/uploads/preview", a.cookie, mixedUpload)).json();
+  assert.equal(mixedPreview.summary.ready, 1);
+  assert.equal(mixedPreview.eligibleCalls[0].externalCallId, "fresh");
+  assert.equal((await (await request("/api/uploads/commit", a.cookie, mixedUpload)).json()).imported, 1);
+  const otherTenantUpload = upload();
+  otherTenantUpload.set("clientId", b.client.id);
+  const otherPreview = await (await request("/api/uploads/preview", b.cookie, otherTenantUpload)).json();
+  assert.equal(otherPreview.summary.ready, 2);
   const logs = await db.select().from(activityLogs).where(eq(activityLogs.entityId, imported.batchId));
   assert.equal(logs.filter((event) => event.action === "UPLOAD_IMPORTED").length, 1);
 
@@ -203,8 +226,9 @@ async function main() {
     entryType: "DEBIT", reason: "Successful audit deduction: " + low.call.ref, balanceAfter: "993",
   });
   const wallet = await (await request("/wallet", a.cookie)).text();
-  assert.match(wallet, /Audit processing charge/);
-  assert.doesNotMatch(wallet, /Successful audit deduction/);
+  const renderedCells = [...wallet.matchAll(/<td\b[^>]*>([^<]*)<\/td>/g)].map(([, value]) => value.trim());
+  assert.ok(renderedCells.includes("Audit processing charge: " + low.call.ref), "Wallet must render the processing-charge label for a pending review");
+  assert.ok(!renderedCells.some((value) => value.startsWith("Successful audit deduction:")));
   await db.update(calls).set({ status: "AUDITING" }).where(eq(calls.id, low.call.id));
   assert.match(await (await request("/calls/" + low.call.id, a.cookie)).text(), />PROCESSING</);
   await db.update(calls).set({ status: "AUDIT_REVIEW_REQUIRED" }).where(eq(calls.id, low.call.id));
