@@ -20,12 +20,10 @@ import {
   type ProcessingJob,
 } from "@/db/schema";
 import {
-  buildAuditRequest,
-  compilePrompt,
+  prepareAuditRequest,
   computeScore,
   DEFAULT_BANDS,
   evidenceIsSupported,
-  redactPii,
   runQualityGate,
   sanitizeAiOutput,
   type AudioMetrics,
@@ -48,7 +46,7 @@ import {
   evaluateAndCreateAlerts,
 } from "@/lib/notifications";
 import { runtimeConfig } from "@/lib/config";
-import { debitClientWallet, insufficientFundsMessage } from "@/lib/billing";
+import { chargeCompletedAudit, insufficientFundsMessage } from "@/lib/billing";
 
 export class PermanentJobError extends Error {}
 
@@ -333,7 +331,7 @@ async function handleAudit(job: ProcessingJob) {
 
   const costPerAudit = Number(client?.costPerSuccessfulAudit || 0);
   const balance = Number(client?.balanceAmount || 0);
-  if (costPerAudit > 0 && balance + 0.0001 < costPerAudit) {
+  if (costPerAudit > 0 && balance + 0.0001 < costPerAudit && !(await db.select({ id: callCostLedger.id }).from(callCostLedger).where(eq(callCostLedger.callId, call.id)).limit(1)).length) {
     const reason = insufficientFundsMessage(balance, costPerAudit, client?.currency || "INR");
     await setCallStatus(call.id, "AUDIT_REVIEW_REQUIRED", { needsReview: true, failureReason: reason });
     await createSimpleAlert({
@@ -348,50 +346,21 @@ async function handleAudit(job: ProcessingJob) {
   }
   await setCallStatus(call.id, "AUDITING");
 
-  const contact = { text: transcription.transcript, redactions: 0 };
-  let redactions = 0;
-  if (runtimeConfig.piiRedaction) {
-    const redacted = redactPii(transcription.transcript);
-    contact.text = redacted.text;
-    redactions = redacted.redactions;
-  }
-  const segments = (transcription.segments as never[]) || [];
-  const metrics = (transcription.audioMetrics || {}) as Record<string, unknown>;
-
-  const compiled = compilePrompt(prompt, {
-    client_name: client?.name || "",
-    campaign_name: campaign?.name || "General",
+  const metrics = transcription.audioMetrics || {};
+  const request = prepareAuditRequest({
+    prompt, metrics, parameters: params,
+    transcript: transcription.transcript,
+    segments: (transcription.segments || []) as TranscriptSegment[],
+    clientName: client?.name || "",
+    campaignName: campaign?.name || "General",
     language: transcription.language || call.language,
-    transcript: contact.text,
-    segments: JSON.stringify(segments).slice(0, 20000),
-    audio_metrics: JSON.stringify(metrics),
-    vad: JSON.stringify(transcription.vad || {}),
-    audit_parameters: JSON.stringify(params.map((p) => ({ id: p.code, name: p.name, instruction: p.instructions }))),
-    call_metadata: JSON.stringify({
-      call_ref: call.ref,
-      agent_name: call.agentName,
-      campaign: campaign?.name,
-      disposition: call.disposition,
-      call_date: call.callDate?.toISOString() || null,
-    }),
   });
-
-  const request = buildAuditRequest({
-    compiledPrompt: compiled,
-    transcript: contact.text,
-    segments: segments as never,
-    audioMetrics: metrics as never,
-    vad: (transcription.vad || {}) as Record<string, unknown>,
-    parameters: params,
-    language: transcription.language,
-  });
-
   const result = await runGeminiAudit({
     system: request.system,
     user: request.user,
     ref: call.ref,
-    transcript: transcription.transcript,
-    segments: segments as never,
+    transcript: request.transcript,
+    segments: request.segments,
     parameters: params.map((p) => ({
       code: p.code,
       name: p.name,
@@ -403,7 +372,7 @@ async function handleAudit(job: ProcessingJob) {
     })),
   });
 
-  const sanitized = sanitizeAiOutput(result.output, transcription.transcript, params);
+  const sanitized = sanitizeAiOutput(request.restoreCodes(result.output), request.transcript, params);
   const paramByCode = new Map(params.map((p) => [p.code, p]));
   const scored = sanitized.output.parameter_results.map((r) => {
     const config = paramByCode.get(r.parameter_id);
@@ -478,7 +447,7 @@ async function handleAudit(job: ProcessingJob) {
           minCoverage: scoreResult.minCoverage,
           finalized: scoreResult.finalized,
         },
-        piiRedactions: redactions,
+        piiRedactions: request.redactions,
         model: result.model,
         simulated: result.simulated,
       },
@@ -542,45 +511,15 @@ async function handleAudit(job: ProcessingJob) {
   let actualFinalStatus = reviewRequired ? "AUDIT_REVIEW_REQUIRED" : "COMPLETED";
   let actualFailureReason: string | null = null;
   let actualNeedsReview = reviewRequired;
-  let chargedAmount: number | null = null;
-  {
-    const freshClient = (await db.select().from(clients).where(eq(clients.id, call.clientId)).limit(1))[0];
-    const cost = Number(freshClient?.costPerSuccessfulAudit || 0);
-    if (cost > 0) {
-      const existingLedger = (await db.select({ id: callCostLedger.id }).from(callCostLedger).where(eq(callCostLedger.callId, call.id)).limit(1))[0];
-      if (!existingLedger) {
-        const debit = await debitClientWallet({
-          clientId: call.clientId,
-          amount: cost,
-          callId: call.id,
-          auditId,
-          reason: `Audit processing charge: ${call.ref}`,
-          metadata: { callRef: call.ref },
-        });
-        if (!debit.ok) {
-          actualFinalStatus = "AUDIT_REVIEW_REQUIRED";
-          actualNeedsReview = true;
-          actualFailureReason = debit.reason;
-          await createSimpleAlert({ clientId: call.clientId, callId: call.id, auditId, type: "INSUFFICIENT_BALANCE", severity: "HIGH", subject: `Insufficient balance: ${call.ref}`, message: actualFailureReason }).catch(() => null);
-        } else {
-          chargedAmount = cost;
-          if (debit.balanceAfter + 0.0001 < cost) {
-            await createSimpleAlert({
-              clientId: call.clientId,
-              callId: call.id,
-              type: "LOW_BALANCE",
-              severity: "HIGH",
-              subject: `Low wallet balance: ${client?.name || "Client"}`,
-              message: insufficientFundsMessage(debit.balanceAfter, cost, freshClient?.currency || "INR"),
-              dedupeKey: `LOW_BALANCE:${call.clientId}:${new Date().toISOString().slice(0, 10)}`,
-            }).catch(() => null);
-          }
-        }
-      } else chargedAmount = cost;
+  const lowBalance = await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ cost: calls.costAmount }).from(calls).where(eq(calls.id, call.id)).for("no key update");
+    if (!locked) throw new PermanentJobError("Call no longer exists");
+    const debit = !reviewRequired && scoreResult.score !== null ? await chargeCompletedAudit(tx, call, auditId) : null;
+    if (debit && !debit.ok) {
+      actualFinalStatus = "AUDIT_REVIEW_REQUIRED";
+      actualNeedsReview = true;
+      actualFailureReason = debit.reason;
     }
-  }
-
-  await db.transaction(async (tx) => {
     await tx.update(calls).set({
       status: actualFinalStatus as "COMPLETED" | "AUDIT_REVIEW_REQUIRED" | "FAILED",
       updatedAt: new Date(),
@@ -593,12 +532,23 @@ async function handleAudit(job: ProcessingJob) {
       failureReason: actualFailureReason,
       auditReason: null,
       processingMs: result.latencyMs,
-      costAmount: chargedAmount !== null ? chargedAmount.toFixed(2) : call.costAmount,
+      costAmount: debit?.ok ? debit.amount : locked.cost,
     }).where(eq(calls.id, call.id));
     if (actualFinalStatus === "COMPLETED") {
       await markCoachingSourceChanged(tx, null, { clientId: call.clientId, callId: call.id, auditId, score: scoreResult.score });
     }
+    return debit?.ok ? debit.lowBalance : null;
   });
+  if (actualFailureReason || lowBalance) {
+    const insufficient = Boolean(actualFailureReason);
+    await createSimpleAlert({
+      clientId: call.clientId, callId: call.id, auditId,
+      type: insufficient ? "INSUFFICIENT_BALANCE" : "LOW_BALANCE", severity: "HIGH",
+      subject: insufficient ? "Insufficient balance: " + call.ref : "Low wallet balance: " + client.name,
+      message: actualFailureReason || lowBalance || "",
+      dedupeKey: insufficient ? undefined : "LOW_BALANCE:" + call.clientId + ":" + new Date().toISOString().slice(0, 10),
+    }).catch(() => null);
+  }
 
   await evaluateAndCreateAlerts({
     clientId: call.clientId,

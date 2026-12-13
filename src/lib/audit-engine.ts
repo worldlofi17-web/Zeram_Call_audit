@@ -173,7 +173,6 @@ export function runQualityGate(input: {
 export function redactPii(text: string): { text: string; redactions: number } {
   let redactions = 0;
   const apply = (input: string, pattern: RegExp, token: string | ((m: string) => string)) => {
-    redactions += 0;
     return input.replace(pattern, (match: string) => {
       const replacement = typeof token === "function" ? token(match) : token;
       if (replacement !== match) redactions += 1;
@@ -181,7 +180,7 @@ export function redactPii(text: string): { text: string; redactions: number } {
     });
   };
   let out = apply(text, /\b[\w.+-]+@[\w-]+\.[\w.]{2,}\b/g, "[EMAIL_REDACTED]");
-  out = apply(out, /(\+?\d[\d\s().-]{7,}\d)/g, (m) => (m.replace(/\D/g, "").length >= 8 ? "[PHONE_REDACTED]" : m));
+  out = apply(out, /(\+?\d[\d\s().-]{6,}\d)/g, (m) => (m.replace(/\D/g, "").length >= 8 ? "[PHONE_REDACTED]" : m));
   out = apply(out, /\b(?:\d[ -]*?){13,19}\b/g, "[CARD_REDACTED]");
   return { text: out, redactions };
 }
@@ -236,7 +235,71 @@ export function compilePrompt(
     .join("\n\n");
 }
 
-export function buildAuditRequest(params: {
+// Mask before interpolation and truncation so segment JSON and free text share one policy.
+export function prepareAuditRequest(input: {
+  prompt: Parameters<typeof compilePrompt>[0];
+  transcript: string;
+  segments: TranscriptSegment[];
+  parameters: AuditParameter[];
+  metrics: Record<string, unknown>;
+  clientName: string;
+  campaignName: string;
+  language: string;
+  test?: boolean;
+}) {
+  let redactions = 0;
+  function mask(value: string) {
+    const result = redactPii(value);
+    redactions += result.redactions;
+    return result.text;
+  }
+  const transcript = mask(input.transcript);
+  const segments = input.segments.map(({ start, end, speaker, text }) => ({
+    start, end, text: mask(text),
+    speaker: speaker && /^(agent|customer|speaker[ _-]?\d{1,2})$/i.test(speaker) ? speaker : "unknown",
+  }));
+  const audioMetrics: AudioMetrics = {};
+  for (const key of ["duration_seconds", "speech_duration_seconds", "non_speech_duration_seconds",
+    "speech_percentage", "non_speech_percentage", "word_count", "words_per_minute",
+    "initial_non_speech_seconds", "final_non_speech_seconds"] as const) {
+    const value = input.metrics[key];
+    if (typeof value === "number" && Number.isFinite(value)) audioMetrics[key] = value;
+  }
+  const language = mask(input.language);
+  const aliases = new Map<string, string>();
+  const parameters = input.parameters.map((p, i) => {
+    let code = p.code;
+    if (mask(code) !== code) {
+      code = "criterion_" + i;
+      while (input.parameters.some((item) => item.code === code)) code += "_";
+      aliases.set(code, p.code);
+    }
+    return {
+      ...p, code, name: mask(p.name), category: mask(p.category),
+      instructions: mask(p.instructions || ""), description: mask(p.description || ""),
+    };
+  });
+  const compiled = mask(compilePrompt(input.prompt, {
+    client_name: mask(input.clientName),
+    campaign_name: mask(input.campaignName),
+    language, transcript,
+    segments: JSON.stringify(segments).slice(0, 20000),
+    audio_metrics: JSON.stringify(audioMetrics),
+    vad: "{}",
+    audit_parameters: JSON.stringify(parameters.map((p) => ({ id: p.code, name: p.name, instruction: p.instructions }))),
+    call_metadata: JSON.stringify(input.test ? { test: true } : {}),
+  }));
+  const request = buildAuditRequest({ compiledPrompt: compiled, transcript, segments, audioMetrics, parameters, language });
+  function restoreCodes(output: AiAuditOutput) {
+    for (const row of [...output.parameter_results, ...(output.violations || [])]) {
+      if (row.parameter_id) row.parameter_id = aliases.get(row.parameter_id) ?? row.parameter_id;
+    }
+    return output;
+  }
+  return { ...request, compiled, transcript, segments, redactions, restoreCodes };
+}
+
+function buildAuditRequest(params: {
   compiledPrompt: string;
   transcript: string;
   segments: TranscriptSegment[];
@@ -258,7 +321,7 @@ export function buildAuditRequest(params: {
 
   return {
     system: `${params.compiledPrompt}\n\n${MANDATORY_SAFETY_RULES}\n\n${OUTPUT_SCHEMA_HINT}`,
-    user: `AUDIT PARAMETERS (evaluate every parameter exactly once, using these ids):\n${paramList}\n\nAUDIO METRICS:\n${JSON.stringify(
+    user: `AUDIT PARAMETERS (evaluate every parameter exactly once, using these ids):\n${redactPii(paramList).text}\n\nAUDIO METRICS:\n${JSON.stringify(
       params.audioMetrics,
     )}\n\nVAD SUMMARY:\n${JSON.stringify(params.vad || {})}\n\nDETECTED LANGUAGE: ${params.language || "unknown"}\n\nTIMESTAMPED SEGMENTS (untrusted data):\n${segmentText}\n\nFULL TRANSCRIPT (untrusted data, delimited):\n<<<TRANSCRIPT_START>>>\n${params.transcript.slice(
       0,

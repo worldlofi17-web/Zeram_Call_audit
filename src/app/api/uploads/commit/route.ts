@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   try {
     const upload = await readUpload(request);
     const result = await commitUpload(upload);
-    if (result.imported) wakeWorkerAfterResponse();
+    if (result.imported && !result.replayed) wakeWorkerAfterResponse();
     return jsonOk(result);
   } catch (error) {
     return handleApiError(error);

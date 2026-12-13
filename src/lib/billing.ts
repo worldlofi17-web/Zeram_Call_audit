@@ -103,47 +103,32 @@ export async function creditClientWallet(input: {
   });
 }
 
-export async function debitClientWallet(input: {
-  clientId: string;
-  amount: number;
-  reason: string;
-  callId?: string | null;
-  auditId?: string | null;
-  createdBy?: string | null;
-  metadata?: Record<string, unknown>;
-}) {
-  const amount = Number(input.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { ok: false as const, reason: "Invalid wallet debit amount", balance: 0, rate: 0, currency: "INR" };
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Both callers hold the call lock and commit this debit with the completed score.
+export async function chargeCompletedAudit(tx: Transaction, call: { id: string; clientId: string; ref: string }, auditId: string) {
+  const [client] = await tx.select().from(clients).where(eq(clients.id, call.clientId)).for("update");
+  if (!client) throw new BillingError("Client account not found", {}, 404);
+  const [existing] = await tx.select({ amount: callCostLedger.amount }).from(callCostLedger)
+    .where(and(eq(callCostLedger.clientId, call.clientId), eq(callCostLedger.callId, call.id)));
+  if (existing) return { ok: true as const, amount: existing.amount, lowBalance: null };
+
+  const rate = Number(client.costPerSuccessfulAudit);
+  if (rate === 0) return { ok: true as const, amount: null, lowBalance: null };
+  if (!Number.isFinite(rate) || rate < 0) throw new BillingError("Invalid audit rate", {}, 422);
+  const balance = Number(client.balanceAmount);
+  const currency = client.currency || "INR";
+  if (balance + EPSILON < rate) {
+    return { ok: false as const, reason: insufficientFundsMessage(balance, rate, currency), balance, rate, currency };
   }
-
-  return db.transaction(async (tx) => {
-    const client = (await tx.select().from(clients).where(eq(clients.id, input.clientId)).for("update").limit(1))[0];
-    if (!client) return { ok: false as const, reason: "Client account not found", balance: 0, rate: amount, currency: "INR" };
-
-    const currency = client.currency || "INR";
-    const balance = Number(client.balanceAmount || 0);
-    if (balance + EPSILON < amount) {
-      return { ok: false as const, reason: insufficientFundsMessage(balance, amount, currency), balance, rate: amount, currency };
-    }
-
-    const balanceAfter = (balance - amount).toFixed(2);
-    const ledgerId = randomUUID();
-    await tx.update(clients).set({ balanceAmount: balanceAfter, updatedAt: new Date() }).where(eq(clients.id, input.clientId));
-    await tx.insert(callCostLedger).values({
-      id: ledgerId,
-      clientId: input.clientId,
-      callId: input.callId ?? null,
-      auditId: input.auditId ?? null,
-      amount: amount.toFixed(2),
-      currency,
-      entryType: "DEBIT",
-      reason: input.reason.slice(0, 255),
-      balanceAfter,
-      createdBy: input.createdBy ?? null,
-      metadata: input.metadata ?? {},
-    });
-
-    return { ok: true as const, ledgerId, balanceAfter: Number(balanceAfter), currency };
+  const balanceAfter = (balance - rate).toFixed(2);
+  const amount = rate.toFixed(2);
+  await tx.update(clients).set({ balanceAmount: balanceAfter, updatedAt: new Date() }).where(eq(clients.id, call.clientId));
+  await tx.insert(callCostLedger).values({
+    clientId: call.clientId, callId: call.id, auditId, amount, currency, entryType: "DEBIT",
+    reason: ("Audit processing charge: " + call.ref).slice(0, 255), balanceAfter, metadata: { callRef: call.ref },
   });
+  const lowBalance = Number(balanceAfter) + EPSILON < rate ? insufficientFundsMessage(Number(balanceAfter), rate, currency) : null;
+  return { ok: true as const, amount, lowBalance };
 }

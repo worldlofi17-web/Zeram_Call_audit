@@ -231,7 +231,7 @@ export async function commitUpload(upload: Upload) {
       action: "UPLOAD_IMPORTED",
       entityType: "upload_batch",
       entityId: batch.id,
-      detail: { fileName: file.name, campaignId: campaign.id, imported, duplicates: duplicateRows, invalid: summary.invalid, total: summary.total },
+      detail: { campaignId: campaign.id, imported, duplicates: duplicateRows, invalid: summary.invalid, total: summary.total },
     });
     return { imported, duplicateRows, summary, batchId: batch.id, campaignId: campaign.id, replayed: false };
   });

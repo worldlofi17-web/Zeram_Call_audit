@@ -406,14 +406,8 @@ export function SystemSettingsPanel({ role }: { role: string }) {
           <Field label="Report logo text">
             <Input value={data.general.reportLogoText} onChange={(e) => setData({ ...data, general: { ...data.general, reportLogoText: e.target.value } })} />
           </Field>
-          <Field label="PII redaction before AI">
-            <Select
-              value={data.general.piiRedaction ? "on" : "off"}
-              onChange={(e) => setData({ ...data, general: { ...data.general, piiRedaction: e.target.value === "on" } })}
-            >
-              <option value="on">Enabled (recommended)</option>
-              <option value="off">Disabled</option>
-            </Select>
+          <Field label="Contact masking before Gemini">
+            <p className="text-sm">Always enabled for audits and Prompt Studio</p>
           </Field>
           <div className="sm:col-span-2">
             <Button onClick={save} loading={busy === "general"} disabled={role !== "SUPER_ADMIN"}>

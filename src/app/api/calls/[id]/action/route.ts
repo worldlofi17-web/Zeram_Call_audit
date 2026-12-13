@@ -14,7 +14,8 @@ import {
   transcriptions,
 } from "@/db/schema";
 import { assertClientAccess, logActivity, requireApiUser } from "@/lib/auth";
-import { getWalletInfo } from "@/lib/billing";
+import { createSimpleAlert } from "@/lib/notifications";
+import { BillingError, chargeCompletedAudit, getWalletInfo } from "@/lib/billing";
 import { markCoachingSourceChanged, syncCoaching } from "@/lib/coaching";
 import { handleApiError, jsonError, jsonOk } from "@/lib/http";
 import { cancelJobs, enqueueJob, markCallNotAuditable } from "@/lib/pipeline";
@@ -106,7 +107,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     if (body.action === "manual-review" || body.action === "confirm-review") {
       const selectedAuditId = call.latestAuditId;
-      return db.transaction(async (tx) => {
+      let lowBalance: string | null = null;
+      const response = await db.transaction(async (tx) => {
         const [call] = await tx.select().from(calls).where(eq(calls.id, id)).for("no key update");
         if (!call) return jsonError("Call not found", 404);
         assertClientAccess(user, call.clientId);
@@ -172,6 +174,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const finalScore = body.finalScore !== undefined ? Math.max(0, Math.min(100, Number(body.finalScore))) : recalculated.score;
         const decision = body.decision || (overrides.length ? "OVERRIDDEN" : "APPROVED");
 
+        const debit = decision !== "FLAGGED" && finalScore !== null ? await chargeCompletedAudit(tx, call, audit.id) : null;
+        if (debit && !debit.ok) throw new BillingError(debit.reason, { balance: debit.balance, rate: debit.rate, currency: debit.currency });
+        lowBalance = debit?.lowBalance ?? null;
         await tx.insert(manualAuditReviews).values({
           callId: call.id,
           auditId: audit.id,
@@ -200,6 +205,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             band: scoreBand(finalScore ?? null, bands),
             status: decision === "FLAGGED" ? "AUDIT_REVIEW_REQUIRED" : "COMPLETED",
             needsReview: decision === "FLAGGED",
+            costAmount: debit?.ok ? debit.amount : call.costAmount,
             updatedAt: new Date(),
           })
           .where(eq(calls.id, id));
@@ -214,6 +220,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         });
         return jsonOk({ ok: true, finalScore, band: scoreBand(finalScore ?? null, bands), coverage: recalculated.coverage, decision });
       });
+      if (lowBalance) {
+        await createSimpleAlert({
+          clientId: call.clientId, callId: call.id, auditId: selectedAuditId,
+          type: "LOW_BALANCE", severity: "HIGH", subject: "Low wallet balance: " + call.ref,
+          message: lowBalance, dedupeKey: "LOW_BALANCE:" + call.clientId + ":" + new Date().toISOString().slice(0, 10),
+        }).catch(() => null);
+      }
+      return response;
     }
 
     return jsonError("Unknown call action", 400);

@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { auditParameters, calls, campaigns, clients, promptTemplates, transcriptions } from "@/db/schema";
 import { assertClientAccess, requireApiUser } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk, processingMessage } from "@/lib/http";
-import { buildAuditRequest, compilePrompt, computeScore, DEFAULT_BANDS, redactPii, sanitizeAiOutput } from "@/lib/audit-engine";
+import { prepareAuditRequest, computeScore, DEFAULT_BANDS, sanitizeAiOutput } from "@/lib/audit-engine";
 import { GeminiError, runGeminiAudit } from "@/lib/ai/gemini";
 import { simulateTranscription } from "@/lib/ai/simulator";
 import type { TranscriptSegment } from "@/lib/audit-engine";
@@ -34,7 +34,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     if (body.callId) {
       const call = (await db.select().from(calls).where(eq(calls.id, body.callId)).limit(1))[0];
-      if (!call) return jsonError("Call not found", 404);
+      if (!call || call.clientId !== prompt.clientId) return jsonError("Call not found", 404);
       assertClientAccess(user, call.clientId);
       const transcription = (await db.select().from(transcriptions).where(eq(transcriptions.callId, call.id)).limit(1))[0];
       if (!transcription) return jsonError("Selected call has no transcription yet", 422);
@@ -53,34 +53,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       isSimulatedSample = true;
     }
 
-    const redacted = redactPii(transcript);
-    const compiled = compilePrompt(prompt, {
-      client_name: client?.name || "Client",
-      campaign_name: campaignName,
-      language: "en",
-      transcript: redacted.text,
-      segments: JSON.stringify(segments),
-      audio_metrics: JSON.stringify(metrics),
-      vad: "{}",
-      audit_parameters: JSON.stringify(params2.map((p) => ({ id: p.code, name: p.name, instruction: p.instructions }))),
-      call_metadata: JSON.stringify({ test: true }),
-    });
-
-    const requestPayload = buildAuditRequest({
-      compiledPrompt: compiled,
-      transcript: redacted.text,
-      segments,
-      audioMetrics: metrics as never,
-      parameters: params2,
-      language: "en",
+    const requestPayload = prepareAuditRequest({
+      prompt, transcript, segments, metrics, parameters: params2, test: true,
+      clientName: client?.name || "Client", campaignName, language: "en",
     });
 
     const result = await runGeminiAudit({
       system: requestPayload.system,
       user: requestPayload.user,
       ref: `PROMPT-TEST-${Date.now()}`,
-      transcript,
-      segments,
+      transcript: requestPayload.transcript,
+      segments: requestPayload.segments,
       parameters: params2.map((p) => ({
         code: p.code,
         name: p.name,
@@ -92,7 +75,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       })),
     });
 
-    const sanitized = sanitizeAiOutput(result.output, transcript, params2);
+    const sanitized = sanitizeAiOutput(requestPayload.restoreCodes(result.output), requestPayload.transcript, params2);
     const scored = sanitized.output.parameter_results.map((r) => {
       const config = params2.find((p) => p.code === r.parameter_id);
       return {
@@ -114,12 +97,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     return jsonOk({
       prompt: { id: prompt.id, name: prompt.name, version: prompt.version },
-      compiledPrompt: compiled,
+      compiledPrompt: requestPayload.compiled,
       variables: ["{{client_name}}", "{{campaign_name}}", "{{transcript}}", "{{segments}}", "{{audio_metrics}}", "{{vad}}", "{{audit_parameters}}", "{{call_metadata}}", "{{language}}"],
       ...(user.role === "SUPER_ADMIN" ? { model: result.model, tokenUsage: result.tokenUsage } : {}),
       simulated: result.simulated,
       latencyMs: result.latencyMs,
-      piiRedactions: redacted.redactions,
+      piiRedactions: requestPayload.redactions,
       sampleTranscript: isSimulatedSample ? transcript : undefined,
       output: user.role === "SUPER_ADMIN" ? sanitized.output : {
         ...sanitized.output,

@@ -60,7 +60,6 @@ export const runtimeConfig = {
     maxSizeMb: Number(process.env.MAX_UPLOAD_SIZE_MB || 25),
   },
   allowSimulation: process.env.ALLOW_SIMULATION === "true",
-  piiRedaction: (process.env.PII_REDACTION || "true") !== "false",
   jwtSecret:
     process.env.JWT_SECRET ||
     "auditpulse-local-development-signing-secret-change-in-production",

@@ -63,7 +63,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
         <a href="/activity" className={`rounded-lg border px-2.5 py-1 text-[11px] ${!action ? "border-brand bg-brand-soft text-brand-ink" : "border-line bg-surface text-muted hover:text-ink"}`}>
           All actions
         </a>
-        {actionTypes.slice(0, 12).map((a) => (
+        {actionTypes.map((a) => (
           <a
             key={a.action}
             href={`/activity?action=${encodeURIComponent(a.action)}`}
