@@ -1147,6 +1147,9 @@ export function UserManager({ users, clients, role, currentUserId }: { users: Us
                 </label>
               </div>
               <div className="p-3">
+                {form.role === "CLIENT_ADMIN" && !form.useRoleDefaults && !form.menuAccess.includes("coaching") && (
+                  <p className="mb-2 text-xs text-warn">This custom menu hides Coaching. Select Coaching in Main to grant access.</p>
+                )}
                 <Input value={rightsQuery} onChange={(e) => setRightsQuery(e.target.value)} placeholder="Search rights…" className="mb-2" />
                 <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                   {groups.map((group) => {

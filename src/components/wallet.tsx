@@ -114,7 +114,7 @@ export function WalletManager({
             label="Per billable audit"
             value={rateNum > 0 ? formatCurrency(rateNum, currency) : "Not set"}
             tone="info"
-            sub="Deducted only after a completed audit"
+            sub="Charged once per call after a final score"
           />
           <StatCard
             label="Audits remaining"
@@ -193,7 +193,7 @@ export function WalletManager({
                   <Td>
                     <Badge tone={credit ? "success" : row.entryType === "DEBIT" ? "danger" : "neutral"}>{row.entryType}</Badge>
                   </Td>
-                  <Td className="max-w-[28rem] text-[11px]">{row.reason.replace(/^Successful audit deduction:/, "Audit processing charge:")}</Td>
+                  <Td className="max-w-[28rem] text-[11px]">{row.reason.replace(/^Successful audit(?: deduction)?(?=:|$)/i, "Audit processing charge")}</Td>
                   <Td className="text-[10.5px]">
                     {row.callId ? (
                       <Link href={`/calls/${row.callId}`} className="font-mono text-brand hover:underline">

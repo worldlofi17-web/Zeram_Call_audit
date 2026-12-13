@@ -149,8 +149,7 @@ checks on every endpoint Â· tenant isolation in queries and exports Â· SSRF
 validation for recording URLs and webhooks Â· HMAC-SHA256 webhook signatures Â·
 SHA-256 API key hashes (plaintext shown once, last-used tracking, revocation) Â·
 CSV formula-injection protection Â· PII redaction before AI Â· AI findings
-validated against the transcript Â· no customer phone numbers or unnecessary PII
-sent to Gemini Â· activity logging with redaction Â· secrets only in environment
+validated against the transcript Â· pattern-based contact masking before Gemini Â· activity logging with redaction Â· secrets only in environment
 variables (never `NEXT_PUBLIC_*`) Â· simulated providers always labelled.
 
 ### External client API
@@ -184,7 +183,7 @@ See `.env.example`. Important variables:
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MAX_CONCURRENCY` | Gemini auditing (default `gemini-3.5-flash-lite`, configurable) |
 | `SMTP_*` | Email delivery |
 | `WORKER_TOKEN`, `WORKER_POLL_INTERVAL_SECONDS`, `MAX_JOB_RETRIES` | Queue worker |
-| `MAX_UPLOAD_SIZE_MB`, `PII_REDACTION` | Guardrails |
+| `MAX_UPLOAD_SIZE_MB` | Guardrails |
 
 Without valid `GROQ_API_KEY` or `GEMINI_API_KEY` the app does **not** fabricate
 results by default: calls fail with a clear "key not configured" reason so the
@@ -286,3 +285,37 @@ validation, de-duplication, tenant isolation) are identical.
   digest trigger) should be wired to your cron/mail scheduler in production.
 
 
+
+## Controlled pilot checks
+
+Both the worker and Prompt Studio mask text before constructing Gemini requests, including transcript snippets, full text, template substitutions and scorecard instructions. They keep evidence timestamps and generic speaker labels. Only selected numeric audio metrics are sent. Raw words, VAD details, arbitrary call metadata, recording links and agent profile fields are omitted. Phone-like criterion IDs use temporary aliases mapped back locally. The legacy PII_REDACTION flag cannot disable this boundary.
+
+Pattern matching covers common email addresses, phone-like sequences of eight or more digits and card-like strings. It can mask unrelated numeric IDs and miss spoken, obfuscated or split values, names and addresses. This is not anonymization. Raw audio still goes to the configured transcription service. Stored transcripts, authorized evidence, historical data and exports have separate access controls.
+
+### Synthetic local regression (PowerShell)
+
+Use a disposable checkout without environment files or live credentials. Start an empty local PostgreSQL database named pilot_qa on port 55437 with owner qa and roles anon and authenticated. Use local-only authentication. After npm ci, run the following in terminal one.
+
+```powershell
+$env:DATABASE_URL='postgres://qa@127.0.0.1:55437/pilot_qa'
+$env:MIGRATION_DATABASE_URL=$env:DATABASE_URL
+node scripts/migrate-supabase.mjs
+$env:NEXT_TELEMETRY_DISABLED='1'
+$env:NODE_OPTIONS='--require=./scripts/pilot-provider.cjs'
+node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3096
+```
+
+Run in terminal two with the mock server ready.
+
+```powershell
+$env:DATABASE_URL='postgres://qa@127.0.0.1:55437/pilot_qa'
+node --import tsx scripts/regression-pilot.ts
+```
+
+The fixture creates two tenants per run. Stop the server and close both terminals after testing. Never use the mock preload on a deployed server.
+
+### Before admitting clients
+
+- Verify the deployed Git SHA, migrations 0000 through 0002, and Client Admin menu selections. Custom menus require an explicit Coaching grant. This patch adds no migration or permission.
+- Repeat both synthetic calls on isolated staging. Check PDF content, timestamps, redaction, a single Coaching task after duplicate reviewer submissions, and one UPLOAD_IMPORTED event per committed batch.
+- Reconcile a single debit per scored, completed call at the configured rate. Pending calls incur no new charge until scored completion. Historical balances and old import events are left untouched.

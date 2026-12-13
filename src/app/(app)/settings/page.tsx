@@ -31,7 +31,7 @@ export default async function SettingsPage() {
             ["Retries", "MAX_JOB_RETRIES"],
             ["Upload limit", "MAX_UPLOAD_SIZE_MB"],
             ["Worker token", "WORKER_TOKEN for /api/internal/worker"],
-            ["PII redaction", "PII_REDACTION=true (default)"],
+            ["PII redaction", "Always enabled before Gemini"],
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg border border-line bg-surface-2 px-2 py-1.5">
               <p className="font-medium text-ink-soft">{k}</p>

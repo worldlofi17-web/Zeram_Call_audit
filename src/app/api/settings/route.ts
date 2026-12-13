@@ -32,7 +32,7 @@ export async function GET() {
         defaultTimezone: general.defaultTimezone || "Asia/Kolkata",
         uploadLimitMb: general.uploadLimitMb || runtimeConfig.upload.maxSizeMb,
         retentionDays: general.retentionDays || 365,
-        piiRedaction: general.piiRedaction ?? runtimeConfig.piiRedaction,
+        piiRedaction: true,
         reportLogoText: general.reportLogoText || "AuditPulse AI",
         dailyDigestHour: general.dailyDigestHour || 8,
       },
@@ -59,7 +59,7 @@ export async function POST(request: Request) {
           defaultTimezone: String(body.defaultTimezone || "Asia/Kolkata"),
           uploadLimitMb: Math.max(1, Math.min(200, Number(body.uploadLimitMb || 25))),
           retentionDays: Math.max(30, Math.min(3650, Number(body.retentionDays || 365))),
-          piiRedaction: Boolean(body.piiRedaction),
+          piiRedaction: true,
           reportLogoText: String(body.reportLogoText || "AuditPulse AI"),
           dailyDigestHour: Math.max(0, Math.min(23, Number(body.dailyDigestHour || 8))),
         };
